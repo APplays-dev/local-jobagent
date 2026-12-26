@@ -119,8 +119,9 @@ try {
   if (browser) await browser.close();
   if (child?.exitCode === null && child.signalCode === null) {
     const exited = once(child,"exit");
-    child.kill();
-    await exited;
+    child.kill('SIGINT');
+    const killTimer = setTimeout(() => child.kill('SIGKILL'), 10000);
+    try { await exited; } finally { clearTimeout(killTimer); }
   }
   await new Promise(resolve => fixture.close(resolve));
   await rm(work,{recursive:true,force:true,maxRetries:5,retryDelay:300});
