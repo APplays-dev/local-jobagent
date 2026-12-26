@@ -155,7 +155,7 @@ Open **http://127.0.0.1:4456** in your browser. Leave the terminal running while
 - In **My Profile**, enter an Indian city, a phone number with the country code, and your search keywords. Enable **India-only discovery** to keep locations that explicitly include India and jobs explicitly open worldwide. Generic remote jobs without an eligibility location are omitted. The city is used when a connector supports a location query.
 - For Adzuna India, set `ADZUNA_COUNTRY=in` and your API credentials in `.env.local`. You can also add employer Greenhouse, Lever, or Ashby boards under `preferences.atsBoards`. See the example in `config/ats-boards.example.json`.
 - For Naukri, Foundit, Shine, Apna, Internshala, LinkedIn India and Indeed India, use **Add Job** or try the Save Job extension. These boards have no native discovery connector in this release. Use the original job page to apply. Board-specific prefill has not been verified.
-- **Auto-Fill** opens the application URL and fills known fields on the visible page. Check the report, attach the CV you reviewed, and submit in Chrome yourself. If a sign-in or CAPTCHA appears, complete it in the browser. Portal cookies stay in ignored local storage.
+- **Auto-Fill** prepares a visible form. **Auto-Apply** is available after you configure the exact HTTPS origin of a permitted employer site in `AUTO_APPLY_ORIGINS` and approve the individual application. It submits only supported, complete forms. Finish manually when there is CAPTCHA, login, a missing answer, a custom form or an uncertain receipt. See the agent guide for initial setup.
 - Enter confirmed employment and education in My Profile before generating a tailored PDF. The PDF uses profile facts. The original CV stays available separately for email. Preview the recipient, subject and attachment before sending.
 
 ---
@@ -191,7 +191,7 @@ Open **http://127.0.0.1:4456** in your browser. Leave the terminal running while
 ---
 
 ## Chrome Extension (Manifest V3) & Docker (Optional)
-- **Chrome Extension ([`extension/`](./extension/README.md)):** Open `chrome://extensions/` → enable **Developer mode** → **Load unpacked** → select `extension/`. Clips role title, URL, highlighted job description, and any `mailto:` contact email straight to `http://127.0.0.1:4456/api/add-job`. Zero tracking, zero external permissions.
+- **Chrome Extension ([`extension/`](./extension/README.md)):** Open `chrome://extensions/` → enable **Developer mode** → **Load unpacked** → select `extension/`. Clips role title, URL, highlighted job description, and any `mailto:` contact email into a local **Add Job** preview. Check the details and select **Add to Queue**.
 - **Docker (`docker-compose.yml`):** Run `docker compose up -d --build` for a lightweight self-hosted container (dashboard, multi-board Discovery, Cover Letter/Prep drafts, SMTP Apply, IMAP Sync, and live AI Routing). Binds to `127.0.0.1:4456` by default; for Playwright Chrome autofill & Tailored PDF CV rendering, run `npm start` directly on your machine.
 
 ## Build Your Own Portfolio Website (No Chatbot)
@@ -199,11 +199,13 @@ Want a matching personal portfolio site with a **completely different light-firs
 - [`PORTFOLIO_BUILD_GUIDE.md`](./PORTFOLIO_BUILD_GUIDE.md) — step-by-step instructions + ready-to-paste AI prompt
 - [`config/portfolio.template.json`](./config/portfolio.template.json) — blank JSON schema for any profession
 
-## Let an AI Agent Customize This Repo for You
+## Set up a coding agent or drafting model
 Want an AI coding agent (**Antigravity**, **Cursor**, **Claude Code**, **Codex**, **Windsurf**, or **VS Code Copilot**) to adapt this repo to your field, add job boards, or extend Playwright autofill?
 - [`AGENTS.md`](./AGENTS.md) — repo map, safety/privacy rules, and edit guide (auto-loaded via `CLAUDE.md`, `.github/copilot-instructions.md`, and `.cursor/rules/local-jobagent.mdc`)
 - [`AGENT_SETUP_GUIDE.md`](./AGENT_SETUP_GUIDE.md) — ready-to-paste prompts for initial setup, new job boards, ATS support, Gmail/IMAP tweaks, and building your portfolio
 - [`SECURITY.md`](./SECURITY.md) — local-first security model, binding rules, and vulnerability reporting
+
+Cloud drafting requires explicit opt-in with `ALLOW_CLOUD_AI=true`. Local Ollama and the offline templates can draft without a cloud key. See the agent guide for provider and model setup.
 
 ## Free API Keys, Non-Gmail IMAP, Calendar (`.ics`) & Mobile Access
 Want step-by-step setup for:
@@ -212,7 +214,7 @@ Want step-by-step setup for:
 - **Non-Gmail IMAP/SMTP App Passwords** (compatible providers such as Yahoo and Fastmail)
 - **Calendar reminders (`.ics`)** for Google Calendar, Apple Calendar & Outlook (zero OAuth!)
 - **Calendar sync** (Google Calendar API, CalDAV for iCloud/Fastmail/Nextcloud, and live `.ics` feed) → see [`CALENDAR_SYNC_GUIDE.md`](./CALENDAR_SYNC_GUIDE.md)
-- **Mobile access** (home Wi-Fi `HOST=0.0.0.0`, Tailscale, or Android Termux)
+- **Mobile access** through Android Termux or authenticated loopback forwarding
 
 See [`MOBILE_AND_FREE_AI_GUIDE.md`](./MOBILE_AND_FREE_AI_GUIDE.md) — full step-by-step guide, fallback workflow, and security checklist.
 

@@ -12,27 +12,9 @@ Good news first: **Local JobAgent itself requires ZERO paid AI plans, ZERO API k
 - ✅ Running **Discovery** and **Gmail Outcome Sync**
 - ⚠️ **Playwright desktop Chrome autofill** still opens a visible Chrome browser window on a PC/laptop (not inside a mobile browser).
 
-### Option A — Same Home Wi-Fi (Recommended, 1 Minute)
-1. In `.env.local` on your computer, change:
-   ```env
-   HOST=0.0.0.0
-   JOB_COPILOT_PORT=4456
-   ```
-2. Start the server on your computer:
-   ```bash
-   npm start
-   ```
-3. Find your computer's local IP address:
-   - **Windows:** run `ipconfig` → look for `IPv4 Address` (e.g. `192.168.1.42`)
-   - **macOS / Linux:** run `ifconfig` or `hostname -I`
-4. On your phone (connected to the **same Wi-Fi**), open:
-   `http://192.168.1.42:4456`
-   *(If blocked, allow Node.js through your OS firewall on your **Private** home network.)*
+### Use a private connection to a desktop
 
-> **Security Warning:** The dashboard has **no login password**. Only set `HOST=0.0.0.0` on trusted home Wi-Fi — **never** on public café/airport Wi-Fi and **never** port-forward `4456` to the public internet.
-
-### Option B — Access From Anywhere Safely (Free)
-Install **[Tailscale](https://tailscale.com/)** (free personal plan) on both your computer and phone. It creates a private encrypted address between your devices so you can open `http://<tailscale-ip>:4456` securely over 4G/5G without exposing the server publicly.
+The dashboard listens on loopback only. For a second device, use authenticated SSH port forwarding to the desktop loopback address and open the forwarded localhost URL in the client browser. The ordinary Chrome extension and bookmarklet open a preview that you save in the dashboard. Playwright still runs on the desktop host.
 
 ### Option C — Android Phone Only (Termux, No PC Needed)
 You can run the tracker, discovery, and Gmail sync directly on Android using **Termux** (install from F-Droid):
@@ -67,6 +49,8 @@ Everything in `scripts/` uses plain Node.js and Playwright. You do **not** need 
 | **Web Chat Free Tiers** (Gemini, ChatGPT, Claude) | Free | Rolling message cap | Copy-pasting files or prompts from `AGENT_SETUP_GUIDE.md` & `PORTFOLIO_BUILD_GUIDE.md` |
 
 ### 3. Universal AI Routing, Live Models & Free Setup (Built Into `scripts/tailor.mjs`)
+
+Enable cloud drafting with ALLOW_CLOUD_AI=true only after selecting providers you trust. Local Ollama uses a loopback URL and an installed text model. See AGENT_SETUP_GUIDE.md for the setup and the different roles of coding agents and drafting models.
 Multi-provider AI enhancement is **already built in** — supporting **6 providers** (`ollama`, `openai`, `anthropic`, `openrouter`, `groq`, `gemini`). You control the exact fallback order (`AI_PROVIDER_ORDER`), **`fast` vs. `strong` per-task model tiers** (`coverLetter` = `fast`, `cv` = `strong`, `prep` = `strong`), and live model selection inside **Settings → Edit AI Routing**.
 
 On **HTTP `429`**, **HTTP `404` (retired/deprecated model)**, auth errors (`401`/`403`), or timeouts, Local JobAgent cools down the failing model (`60m` for `401`/`403`/`404`, `Retry-After` or `60s` for `429`), displays a subtle amber **Provider failover** note inside the modal, tries the next configured provider, and finally falls back to the **\$0 offline deterministic engine**.
@@ -176,7 +160,7 @@ Local JobAgent generates standard **RFC 5545 `.ics` calendar files** with **no O
 
 ## Quick Checklist — Is Everything Covered?
 - [x] Runs on PC/Mac/Linux with `$0` AI cost and zero API keys
-- [x] Safe mobile access (`HOST=0.0.0.0` on home Wi-Fi or Tailscale; `127.0.0.1` default)
+- [x] Private mobile access via a local Termux install or authenticated loopback forwarding
 - [x] Responsive mobile card UI verified at `390px` with zero horizontal overflow
 - [x] Android Termux option documented for tracker/discovery/Gmail sync
 - [x] Free cloud + paid + unlimited local (Ollama) AI options with live `/models` & deprecation warnings

@@ -2,10 +2,33 @@
 
 This repository includes [`AGENTS.md`](./AGENTS.md) so AI coding agents (**Antigravity**, **Cursor**, **Claude Code**, **Codex**, **Windsurf**, **VS Code Copilot**) automatically understand the project structure, privacy rules, and how to modify it safely for **your** profession.
 
-## Step 1: Open the Repo in Your Agent IDE
-1. Extract the zip (or `git clone https://github.com/sdhbyf2/local-jobagent.git`).
-2. Open the `local-jobagent` folder in your preferred agent tool / IDE.
-3. Make sure you have run `npm install` in the terminal at least once.
+## Set up your coding agent
+
+Clone the repository, open the local folder in the tool, and run npm ci followed by npm run doctor. If you downloaded a ZIP, open its extracted folder. Run npm start to use the dashboard.
+
+| Tool | Project instructions |
+| --- | --- |
+| Codex | Run from the repository root. Read AGENTS.md. |
+| Claude Code | Start Claude Code in the repository root. CLAUDE.md imports AGENTS.md. |
+| Google Antigravity | Open this folder as a workspace. The always-on rule in .agents/rules points to AGENTS.md. |
+| VS Code with GitHub Copilot | Open the folder in VS Code and use Copilot Chat or Agent mode. Read .github/copilot-instructions.md. |
+| Cursor | Open the project in Cursor. The workspace rule in .cursor/rules points to AGENTS.md. |
+| Other tools | Ask the tool to read AGENTS.md and this guide before making changes. |
+
+The editor chooses its own model. These files give coding agents project instructions. They do not grant access to a job board or configure the model used by the dashboard. Keep real profile details, credentials and CVs in the local app. Use synthetic details if a cloud agent needs an example.
+
+## Choose a model for drafting
+
+- Offline drafts and review-first Playwright workflows work without a model or API key.
+- Local Ollama: install Ollama, pull a text model with Ollama CLI, then start the local service. Set OLLAMA_URL=http://127.0.0.1:11434 and OLLAMA_MODEL to the installed tag in .env.local. Disable Ollama cloud features if you want offline-only operation. Restart JobAgent and select Settings > Refresh Models > Test AI Routing. Use different fast and strong tags in Settings if both are installed.
+- Cloud: OpenAI, Anthropic, OpenRouter, Groq and Gemini have provider adapters for compatible text-generation models. Set the provider key and model ID in .env.local. Use Refresh Models and Test AI Routing for your account. Set ALLOW_CLOUD_AI=true only if you want to send job excerpts and relevant profile facts to configured cloud services. A listed model can still reject a request because of permissions, endpoint support or rate limits.
+- For a compatible gateway, set OPENAI_BASE_URL and OPENAI_MODEL. Add OPENAI_API_KEY if the gateway requires one. A loopback gateway works with cloud drafting off. For a remote gateway, use HTTPS and opt in to cloud drafting. Configured providers can fall back to one another when cloud drafting is allowed. Browser submission always uses verified profile facts and never delegates decisions to a model.
+
+## Find roles and apply
+
+1. Set target roles, search keywords, location, work authorisation, notice period, verified experience and the approved CV in My Profile. Put repeat questions with confirmed answers into Approved Screening Answers as an object keyed by the exact question label.
+2. Run Discovery. Open a result directly in your browser, or use Auto-Fill to prepare the application for review. The extension opens an Add Job form where you review a captured listing before saving.
+3. For an employer site where you have permission to automate, put its exact HTTPS origin in AUTO_APPLY_ORIGINS in .env.local and restart. Confirm Auto-Apply for the individual role. Unknown required answers, login, CAPTCHA, unsupported forms and ambiguous attachments require you to finish in Chrome. Treat missing confirmation as a possible submission and check the employer before retrying.
 
 ## Step 2: Copy-Paste Prompts
 
@@ -72,7 +95,7 @@ tailored to my profession using my real details, then verify desktop and mobile.
 
 ## Before starting an application
 
-Ask for confirmed work history, education, target roles and cities, current and expected CTC where relevant, work authorisation, notice period, and the approved CV path. Save these details to the ignored local profile and leave unknown answers empty. In India, enable the India-only setting and verify eligibility on the original posting. Let the applicant review and submit in the portal. Read README.md for the connector status and setup commands.
+Ask for confirmed work history, education, target roles and cities, current and expected CTC where relevant, work authorisation, notice period, and the approved CV path. Save these details to the ignored local profile and leave unknown answers empty. In India, enable the India-only setting and verify eligibility on the original posting. Let the applicant approve auto-apply per job, or review and submit manually in the portal. Read README.md for the connector status and setup commands.
 
 ## Safety Checklist When Working With an Agent
 - Never paste your Gmail App Password or API keys directly into chat — type them into `.env.local` yourself.

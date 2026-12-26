@@ -21,16 +21,17 @@ You are helping a user customize and operate **Local JobAgent**, a local-first, 
 - `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursor/rules/local-jobagent.mdc` — Auto-discovery pointers directing Claude Code, GitHub Copilot, and Cursor to this file.
 - `SECURITY.md`, `TERMS_AND_DISCLAIMER.md`, `PRIVACY.md` — Local-first security model, broad "AS IS" legal disclaimer, zero-collection privacy policy, and vulnerability reporting.
 - `tests/starter.test.mjs` — Node built-in test suite (`npm test`).
-- `extension/` — Lightweight Manifest V3 Chrome extension (`Save Job` popup clipping title, URL, selected JD, and `mailto:` email strictly to `127.0.0.1:4456/api/add-job`).
+- `extension/` opens a local Add Job preview. The user reviews the captured listing before saving.
 - `Dockerfile`, `docker-compose.yml`, `.dockerignore` — Lightweight `node:22-alpine` container for self-hosting (dashboard, discovery, drafts, SMTP/IMAP, AI routing; skips browser binary download).
 - `local_storage_records/` — Local JSON state, tailored PDFs, & browser cookies (ignored by git).
+- For Codex, Claude Code, Antigravity, VS Code, Cursor and local/provider model setup, use the steps in AGENT_SETUP_GUIDE.md.
 
 ## Non-Negotiable Safety & Privacy Rules
 1. **Never commit the populated profile, CVs, private portfolio data, calendar tokens, or generated records. Never read, print, commit, or push** `.env`, `.env.local`, API keys, App Passwords, `config/ai-preferences.json`, `local_storage_records/browser_profile/`, populated `job_applications.json`, tailored PDFs, or files inside `cv/`.
 2. **Never bypass or solve CAPTCHAs**, anti-bot challenges, or login walls. Always pause and ask the user to complete them manually in the visible Chrome window.
 3. **Never fabricate candidate facts.** Only fill form answers, CVs, and cover letters from `config/profile.json` or facts the user explicitly confirms (years of experience, licences/CSCS/DBS, shift availability, visa/work authorization, salary/hourly pay, notice period, degree, past projects). Keep `sanitizeTailoredJson()` intact so AI cannot invent numbers/metrics.
 4. **Never leak placeholder strings** (`your-handle`, `Write a ...`, `Describe ...`, `example.com`) into generated drafts or submitted applications.
-5. **Keep applications review-first.** Browser prefill never submits. The applicant checks any unfilled or unknown fields and submits on the job portal. Preview and explicitly confirm each email.
+5. **Use explicit application approval.** Search, rank and prepare drafts without submitting. The applicant can confirm an Auto-Apply action for a specific job on an approved employer origin. Let the browser report missing facts, login, CAPTCHA and uncertain receipts. Keep email confirmation separate. Never provide answers that the applicant has not confirmed.
 6. **Keep secret keys strictly server-side.** Browser endpoints may return key presence booleans and model IDs, never raw tokens or App Passwords.
 7. **Keep changes minimal and verified.** After editing any `.mjs` file, run `npm test`, `node --check <file>`, and verify rendered inline JS + affected UI before finishing.
 
@@ -61,7 +62,7 @@ Never hardcode role names in `scripts/` — configure `config/profile.json` and 
 - **Add Playwright selectors for a specific ATS or job board:** Extend `fieldMap` / apply-button selectors in `scripts/playwright-apply.mjs`, keeping CAPTCHA & login checks intact.
 - **Customize dashboard UI / statuses / columns:** Edit `renderAppHtml()` in `scripts/server.mjs` and keep `APPLIED_STATUSES` in `scripts/copilot-helpers.mjs` in sync. Preserve mobile responsiveness (`<= 860px` card layout, `0` horizontal overflow).
 - **Build the user's portfolio website:** Follow `PORTFOLIO_BUILD_GUIDE.md` in a **separate folder** (static light-editorial design, **no chatbot**, no backend).
-- **Mobile access or free AI / Ollama fallback:** Follow `MOBILE_AND_FREE_AI_GUIDE.md`. Keep `HOST=127.0.0.1` as default (only opt into `HOST=0.0.0.0` on trusted Wi-Fi or Tailscale), and preserve `$0` offline fallback on HTTP `429` / `404` / timeout.
+- **Mobile access or free AI / Ollama fallback:** Follow `MOBILE_AND_FREE_AI_GUIDE.md`. Keep `HOST=127.0.0.1` as default (only opt into `HOST=0.0.0.0` in the bundled Docker setup), and preserve the offline fallback. Cloud drafting requires ALLOW_CLOUD_AI=true.
 
 ## Verification Commands
 ```bash

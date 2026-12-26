@@ -3,7 +3,7 @@
  * @author @sdhbyf2
  * @license MIT
  */
-const API_URL = "http://127.0.0.1:4456/api/add-job";
+const DASHBOARD = "http://127.0.0.1:4456/#clip=";
 
 const $ = (id) => document.getElementById(id);
 
@@ -50,31 +50,13 @@ $("f").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = $("save");
   btn.disabled = true;
-  btn.textContent = "Saving...";
-  setStatus("");
   try {
-    const res = await fetch(API_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: $("title").value.trim(),
-        company: $("company").value.trim(),
-        portal: $("portal").value.trim() || "Extension",
-        location: $("location").value.trim(),
-        contactEmail: $("email").value.trim(),
-        applyUrl: $("url").value.trim(),
-        description: $("desc").value.trim(),
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    setStatus(`Saved! Match score: ${data.job?.matchScore ?? "?"}%`, "ok");
-    btn.textContent = "Saved to Ready Queue";
-  } catch (err) {
-    setStatus("Start Local JobAgent on 127.0.0.1:4456 first (" + (err?.message || "error") + ").", "err");
-    btn.disabled = false;
-    btn.textContent = "Save to Ready Queue";
-  }
+    const job = { title: $("title").value.trim(), company: $("company").value.trim(), portal: $("portal").value.trim() || "Extension", location: $("location").value.trim(), contactEmail: $("email").value.trim(), applyUrl: $("url").value.trim(), description: $("desc").value.trim().slice(0,3500) };
+    await chrome.tabs.create({ url: DASHBOARD + encodeURIComponent(JSON.stringify(job)) });
+    setStatus("Review the listing in JobAgent and select Add to Queue.", "ok");
+  } catch {
+    setStatus("Could not open the dashboard. Start Local JobAgent first.", "err");
+  } finally { btn.disabled = false; }
 });
 
 prefillFromActiveTab();

@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { TAILORED_DIR, ensureDirs, loadEnvLocal, loadProfile, loadAiPreferences, normalizeCompany, classifyHiringSource } from "./copilot-helpers.mjs";
+import { webUrl } from "./web-safety.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 
@@ -259,9 +260,22 @@ function recordCooldown(id, status, headers = null) {
   }
 }
 
+function localOllamaUrl(value) {
+  const url = webUrl(value);
+  return url && ["localhost","127.0.0.1","[::1]"].includes(url.hostname) && !url.search && !url.hash ? url.href.replace(/\/$/,"") : "";
+}
+
+function openAiBase(env) {
+  const url = webUrl(env.OPENAI_BASE_URL || "https://api.openai.com/v1");
+  if (!url || url.hash || url.search || (url.protocol !== "https:" && !localOllamaUrl(url.href))) throw new Error("Use an HTTPS AI endpoint or an HTTP loopback server.");
+  return url.href.replace(/\/$/,"");
+}
+
+function isLocalOllamaModel(model) { return !/(?:^|[:-])cloud(?:$|[-:])|@/.test(String(model).toLowerCase()); }
+
 function isProviderConfigured(key, env = process.env) {
-  if (key === "ollama") return Boolean(env.OLLAMA_URL);
-  if (key === "openai") return Boolean(env.OPENAI_API_KEY);
+  if (key === "ollama") return Boolean(localOllamaUrl(env.OLLAMA_URL));
+  if (key === "openai") return Boolean(env.OPENAI_API_KEY || localOllamaUrl(env.OPENAI_BASE_URL));
   if (key === "anthropic") return Boolean(env.ANTHROPIC_API_KEY);
   if (key === "openrouter") return Boolean(env.OPENROUTER_API_KEY);
   if (key === "groq") return Boolean(env.GROQ_API_KEY);
@@ -312,15 +326,17 @@ export function listConfiguredAiProviders(env = process.env, prefs = loadAiPrefe
 }
 
 async function invokeSingleProvider(key, model, prompt, { env = process.env, fetchImpl = fetch, temperature = 0.35, maxTokens = 1200, timeoutMs = 25000 } = {}) {
+  const request = (url, options) => fetchImpl(url, { ...options, redirect: "error" });
   let text = "";
   let status = 200;
   let headers = null;
   if (key === "ollama") {
-    const base = env.OLLAMA_URL.replace(/\/$/, "");
-    const r = await fetchImpl(`${base}/api/generate`, {
+    const base = localOllamaUrl(env.OLLAMA_URL);
+    if (!base || !isLocalOllamaModel(model)) throw new Error("Choose an installed local Ollama model.");
+    const r = await request(`${base}/api/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model, prompt, stream: false }),
+      body: JSON.stringify({ model, prompt, stream: false, options: { temperature, num_predict: maxTokens } }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     status = r.status; headers = r.headers;
@@ -329,15 +345,16 @@ async function invokeSingleProvider(key, model, prompt, { env = process.env, fet
     text = d?.response?.trim() || "";
   } else if (key === "openai" || key === "openrouter" || key === "groq") {
     const url = key === "openai"
-      ? `${(env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "")}/chat/completions`
+      ? `${openAiBase(env)}/chat/completions`
       : key === "openrouter"
         ? "https://openrouter.ai/api/v1/chat/completions"
         : "https://api.groq.com/openai/v1/chat/completions";
     const apiKey = key === "openai" ? env.OPENAI_API_KEY : key === "openrouter" ? env.OPENROUTER_API_KEY : env.GROQ_API_KEY;
-    const r = await fetchImpl(url, {
+    const modernOpenAI = key === "openai" && /^gpt-[56](?:[.-]|$)|^o[134](?:[.-]|$)/i.test(model) && !env.OPENAI_BASE_URL;
+    const r = await request(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], temperature, ...(maxTokens ? { max_tokens: maxTokens } : {}) }),
+      headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}) },
+      body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], ...(modernOpenAI ? { max_completion_tokens: maxTokens } : { temperature, max_tokens: maxTokens }) }),
       signal: AbortSignal.timeout(key === "groq" ? Math.min(timeoutMs, 20000) : timeoutMs),
     });
     status = r.status; headers = r.headers;
@@ -345,7 +362,7 @@ async function invokeSingleProvider(key, model, prompt, { env = process.env, fet
     const d = await r.json();
     text = d?.choices?.[0]?.message?.content?.trim() || "";
   } else if (key === "anthropic") {
-    const r = await fetchImpl("https://api.anthropic.com/v1/messages", {
+    const r = await request("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -360,11 +377,11 @@ async function invokeSingleProvider(key, model, prompt, { env = process.env, fet
     const d = await r.json();
     text = (d?.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
   } else if (key === "gemini") {
-    const r = await fetchImpl(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
+    const r = await request(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
         body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
         signal: AbortSignal.timeout(Math.min(timeoutMs, 20000)),
       },
@@ -383,7 +400,7 @@ export async function callAiText(prompt, { task = "coverLetter", env = process.e
   const attempts = Array.isArray(attemptsOut) ? attemptsOut : [];
 
   for (const key of order) {
-    if (!isProviderConfigured(key, env)) continue;
+    if (!isProviderConfigured(key, env) || (key !== "ollama" && !(key === "openai" && localOllamaUrl(env.OPENAI_BASE_URL)) && env.ALLOW_CLOUD_AI !== "true")) continue;
     const model = resolveModelForTask(key, task, env, effectivePrefs);
     const id = `${key}:${model}`;
     if (!skipCooldown) {
@@ -419,26 +436,27 @@ export async function callAiText(prompt, { task = "coverLetter", env = process.e
 const NON_TEXT_MODEL_RE = /(?:whisper|tts|dall-e|embedding|embed-|moderation|sora|realtime|audio|transcribe|babbage|davinci|imagen|veo)/i;
 
 export async function fetchAvailableModels(env = process.env, { fetchImpl = fetch, timeoutMs = 10000 } = {}) {
+  const request = (url, options) => fetchImpl(url, { ...options, redirect: "error" });
   const configured = DEFAULT_PROVIDER_ORDER.filter((k) => isProviderConfigured(k, env));
   const providers = {};
   await Promise.all(configured.map(async (key) => {
     try {
       let models = [];
       if (key === "ollama") {
-        const base = env.OLLAMA_URL.replace(/\/$/, "");
-        const r = await fetchImpl(`${base}/api/tags`, { signal: AbortSignal.timeout(timeoutMs) });
+        const base = localOllamaUrl(env.OLLAMA_URL);
+        const r = await request(`${base}/api/tags`, { signal: AbortSignal.timeout(timeoutMs) });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const d = await r.json();
-        models = (d?.models || []).map((m) => String(m?.name || m?.model || "").trim()).filter(Boolean);
+        models = (d?.models || []).filter(m => !m.remote_host && !m.remote_model).map(m => String(m.name || m.model || "").trim()).filter(id => id && isLocalOllamaModel(id));
       } else if (key === "openai" || key === "groq" || key === "openrouter") {
         const url = key === "openai"
-          ? `${(env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "")}/models`
+          ? `${openAiBase(env)}/models`
           : key === "openrouter"
             ? "https://openrouter.ai/api/v1/models"
             : "https://api.groq.com/openai/v1/models";
         const apiKey = key === "openai" ? env.OPENAI_API_KEY : key === "openrouter" ? env.OPENROUTER_API_KEY : env.GROQ_API_KEY;
-        const r = await fetchImpl(url, {
-          headers: { Authorization: `Bearer ${apiKey}` },
+        const r = await request(url, {
+          headers: { ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}) },
           signal: AbortSignal.timeout(timeoutMs),
         });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -454,7 +472,7 @@ export async function fetchAvailableModels(env = process.env, { fetchImpl = fetc
           models = [...new Set(models)].sort();
         }
       } else if (key === "anthropic") {
-        const r = await fetchImpl("https://api.anthropic.com/v1/models", {
+        const r = await request("https://api.anthropic.com/v1/models", {
           headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" },
           signal: AbortSignal.timeout(timeoutMs),
         });
@@ -462,9 +480,9 @@ export async function fetchAvailableModels(env = process.env, { fetchImpl = fetc
         const d = await r.json();
         models = [...new Set((d?.data || []).map((m) => String(m?.id || "").trim()).filter(Boolean))].sort();
       } else if (key === "gemini") {
-        const r = await fetchImpl(
-          `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
-          { signal: AbortSignal.timeout(timeoutMs) },
+        const r = await request(
+          `https://generativelanguage.googleapis.com/v1beta/models`,
+          { headers: { "x-goog-api-key": env.GEMINI_API_KEY }, signal: AbortSignal.timeout(timeoutMs) },
         );
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const d = await r.json();
@@ -492,7 +510,8 @@ export async function testAiRouting(env = process.env, prefs = loadAiPreferences
     const liveMissing = Boolean(liveEntry?.ok && liveEntry.models?.length && !liveEntry.models.includes(model));
     const started = Date.now();
     try {
-      await invokeSingleProvider(key, model, "Reply with OK.", { env, fetchImpl, temperature: 0, maxTokens: 8, timeoutMs: 12000 });
+      const probe = await invokeSingleProvider(key, model, "Reply with OK.", { env, fetchImpl, temperature: 0, maxTokens: 120, timeoutMs: 25000 });
+      if (!probe.text) throw new Error("The model returned no text.");
       results.push({
         provider: key,
         model,
@@ -621,7 +640,7 @@ export function buildTailoredCvHtml(job = {}, profile = loadProfile(), match = n
     profile?.links?.linkedin && !/your-handle/i.test(profile.links.linkedin) ? profile.links.linkedin : "",
     profile?.links?.portfolio || "",
     profile?.links?.github || "",
-  ].filter(Boolean).map((u) => `<a href="${escHtml(u)}">${escHtml(u.replace(/^https?:\/\//, ""))}</a>`).join(" &middot; ");
+  ].map(value => webUrl(value)).filter(Boolean).map(url => "<a href=\"" + escHtml(url.href) + "\">" + escHtml(url.host) + "</a>").join(" &middot; ");
 
   const summary = String((tailoredOverride && tailoredOverride.summary) || profile?.answers?.summary || "").trim();
   const targetRole = String(job.title || (profile?.preferences?.targetRoles || [])[0] || "").trim();

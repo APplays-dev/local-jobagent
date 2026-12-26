@@ -5,7 +5,7 @@ Clip any job posting from **Indeed, Reed, LinkedIn, NHS Jobs, Gumtree, Totaljobs
 ## Privacy
 - Zero tracking, zero external servers, zero background scripts.
 - Uses only `activeTab` + `scripting` when you click the icon.
-- Sends data strictly to `http://127.0.0.1:4456/api/add-job` on your own machine.
+- Opens an Add Job preview at http://127.0.0.1:4456 with the captured listing. Review and save in JobAgent. The extension does not submit applications.
 
 ## Install (Developer Mode — 30 Seconds)
 1. Open Chrome and visit `chrome://extensions/`.

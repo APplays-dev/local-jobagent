@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+@AGENTS.md
+
 Read and follow [`AGENTS.md`](./AGENTS.md) before making any changes, running commands, or answering setup questions for this repository.
 
 Quick essentials:

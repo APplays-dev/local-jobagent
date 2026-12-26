@@ -480,6 +480,7 @@ export async function syncEmailOutcomes({ dryRun = false, sinceDate } = {}) {
   const client = new SimpleImapClient(imapHost, imapPort);
   try {
     await client.connect();
+    if (/[\r\n\0]/.test(user + pass)) throw new Error("IMAP credentials contain an invalid character.");
     await client.cmd(`LOGIN "${user.replace(/"/g, '\\"')}" "${pass.replace(/"/g, '\\"')}"`);
     await client.cmd('SELECT "[Gmail]/All Mail"').catch(() => client.cmd('SELECT "INBOX"'));
     const searchRes = await client.cmd(`UID SEARCH SINCE ${effectiveSince}`, { timeoutMs: 30000 });

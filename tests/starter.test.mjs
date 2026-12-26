@@ -5,6 +5,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { webUrl, publicAddresses } from "../scripts/web-safety.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -278,6 +279,7 @@ test("universal AI helpers, fallback order, and anti-hallucination guardrail wor
 test("custom provider order, fast/strong model tiers, and HTTP 429 fallback work", async () => {
   const env = {
     AI_PROVIDER_ORDER: "groq,gemini,ollama",
+    ALLOW_CLOUD_AI: "true",
     GROQ_API_KEY: "test-groq",
     GEMINI_API_KEY: "test-gem",
     OLLAMA_URL: "http://127.0.0.1:11434",
@@ -309,6 +311,35 @@ test("custom provider order, fast/strong model tiers, and HTTP 429 fallback work
   assert.equal(res.attempts[1].status, "ok");
 });
 
+test("private drafting uses only loopback Ollama unless cloud sharing is enabled", async () => {
+  const call = [];
+  const options = { env:{ OPENAI_API_KEY:"fixture", OLLAMA_URL:"http://127.0.0.1:11434", OLLAMA_MODEL:"fixture-local" }, prefs:{}, fetchImpl:async (url, request) => {
+    call.push(url);
+    assert.equal(request.redirect,"error");
+    return { ok:true,status:200,json:async()=>({response:"Local fixture"}) };
+  } };
+  assert.equal((await callAiText("fixture",options)).provider,"ollama:fixture-local");
+  assert.equal(call.length,1);
+  assert.match(call[0],/127\.0\.0\.1/);
+  const localOnly = { ...options, env:{...options.env, OLLAMA_MODEL:"fixture:cloud"} };
+  assert.equal(await callAiText("fixture",localOnly),null);
+  assert.equal(call.length,1);
+  const compatible = await callAiText("fixture", { env:{ OPENAI_BASE_URL:"http://127.0.0.1:1234/v1",OPENAI_MODEL:"fixture-text" }, prefs:{}, fetchImpl:async (url,request) => {
+    assert.equal(url,"http://127.0.0.1:1234/v1/chat/completions");
+    assert.equal(request.headers.Authorization,undefined);
+    return {ok:true,status:200,json:async()=>({ choices:[{message:{content:"Local gateway fixture"}}] })};
+  } });
+  assert.equal(compatible.text,"Local gateway fixture");
+});
+
+test("destination checks preserve public job links and reject non-public feed destinations", async () => {
+  assert.equal(webUrl("https://example.com/jobs/1").hostname,"example.com");
+  assert.equal(webUrl("mailto:jobs@example.com"),null);
+  assert.equal(webUrl("https://example.com",{httpsOnly:true}).protocol,"https:");
+  for (const address of ["127.0.0.1","10.0.0.1","169.254.0.1","[::1]","[::ffff:127.0.0.1]"]) await assert.rejects(publicAddresses(address), /public/);
+  assert.deepEqual(await publicAddresses("1.1.1.1"),[{address:"1.1.1.1",family:4}]);
+});
+
 test("defaults avoid retired models, deprecation warnings fire, cooldown skips 404, and live model discovery parses all providers", async () => {
   // Active defaults must not use retired / soon-to-shutdown IDs
   assert.equal(PROVIDER_MODEL_CATALOG.openai.fast, "gpt-6-luna");
@@ -329,7 +360,7 @@ test("defaults avoid retired models, deprecation warnings fire, cooldown skips 4
   // 404 cooldown prevents hammering a dead model on the next call
   clearAiCooldowns();
   let openaiCalls = 0;
-  const env = { AI_PROVIDER_ORDER: "openai,gemini", OPENAI_API_KEY: "k", GEMINI_API_KEY: "g", OPENAI_MODEL_FAST: "gpt-4o-mini" };
+  const env = { ALLOW_CLOUD_AI: "true", AI_PROVIDER_ORDER: "openai,gemini", OPENAI_API_KEY: "k", GEMINI_API_KEY: "g", OPENAI_MODEL_FAST: "gpt-4o-mini" };
   const fakeFetch = async (url) => {
     if (String(url).includes("openai.com")) { openaiCalls += 1; return { ok: false, status: 404, headers: new Headers(), json: async () => ({}) }; }
     return { ok: true, status: 200, headers: new Headers(), json: async () => ({ candidates: [{ content: { parts: [{ text: "ok-from-gemini" }] } }] }) };

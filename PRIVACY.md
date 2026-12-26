@@ -23,7 +23,7 @@ Data leaves your device **only** when you explicitly configure and trigger a con
 | **Job Discovery** (`Run Discovery`) | Search keywords & city/location | Reed, NHS Jobs, Adzuna, Remotive, Arbeitnow, Himalayas, configured Greenhouse/Ashby/Lever boards, or your custom RSS URLs |
 | **Email Sync** (`IMAP`) | Your IMAP login & search queries | Your configured email provider (Gmail and other password-capable IMAP providers) |
 | **Email Apply** (`SMTP`) | Recipient address, subject, cover letter, and CV PDF | Your configured SMTP provider and the recipient you choose |
-| **AI Drafting / Live Models** | Job excerpt & profile fields needed for the draft (never API keys sent to the browser) | Only the provider(s) you configure (local **Ollama** stays 100% offline; cloud providers like **Google AI Studio free tier** may use prompts to improve their products — check each provider's policy) |
+| **AI drafting** | Relevant job excerpt and confirmed profile fields | Offline by default. A locally installed Ollama model can process data on loopback. Cloud providers receive drafting data only after you opt in with ALLOW_CLOUD_AI=true. |
 | **Calendar Sync** | Event title, date/time, location, notes, and job link | Google Calendar or your configured CalDAV server |
 | **Playwright Autofill** | Form fields & CV PDF on pages you open | The job portal/ATS website you chose to apply on |
 | **Chrome Extension (`extension/`)** | Active tab URL, title, highlighted text, and `mailto:` email | **Only** your local server at `http://127.0.0.1:4456/api/add-job` |

@@ -6,6 +6,7 @@
 import { fileURLToPath } from "node:url";
 import { loadEnvLocal, loadProfile, loadTracker, saveTracker, normalizeCompany, stripHtml } from "./copilot-helpers.mjs";
 import { scoreJobMatch } from "./tailor.mjs";
+import { fetchPublicFeed, webUrl } from "./web-safety.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const UA = "Mozilla/5.0 (compatible; LocalJobAgent/1.3; +https://github.com/sdhbyf2/local-jobagent)";
@@ -171,7 +172,7 @@ export function parseRssOrAtom(xml = "", portalLabel = "RSS Feed", fallbackLocat
   return out;
 }
 
-export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetchText, env = process.env, profile = loadProfile() } = {}) {
+export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetchText, fetchFeedImpl = fetchPublicFeed, env = process.env, profile = loadProfile() } = {}) {
   loadEnvLocal();
   const keywords = (profile?.preferences?.searchKeywords || []).filter((k) => k && !/replace with/i.test(k));
   const excludes = (profile?.preferences?.excludeKeywords || []).filter(Boolean);
@@ -290,7 +291,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
   for (const feedUrl of rssFeeds.slice(0, 6)) {
     const hostLabel = (() => { try { return new URL(feedUrl).hostname.replace(/^www\./, ""); } catch { return "RSS Feed"; } })();
     try {
-      const xml = await fetchTextImpl(feedUrl);
+      const xml = await fetchFeedImpl(feedUrl);
       const items = parseRssOrAtom(xml, hostLabel, fallbackLocation);
       pushBucket(`RSS (${hostLabel})`, items);
     } catch (err) {
@@ -417,7 +418,10 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
 
   for (const item of interleaved) {
     if (added.length >= maxPerRun) break;
-    if (!item.applyUrl || seenUrls.has(item.applyUrl) || !matchesFilters(item, keywords, excludes)) continue;
+    const link = webUrl(item.applyUrl);
+    if (!link) continue;
+    item.applyUrl = link.href;
+    if (seenUrls.has(item.applyUrl) || !matchesFilters(item, keywords, excludes)) continue;
     if (indiaOnly && !isIndiaEligible(item.location, item.locationRestrictions)) continue;
     const key = vacancyKey(item);
     if (seenKeys.has(key)) continue;

@@ -19,6 +19,7 @@ import {
 } from "./copilot-helpers.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
+let smtpSendActive = false;
 
 function encodeHeader(value = "") {
   const s = String(value || "").replace(/[\r\n]+/g, " ").trim();
@@ -52,10 +53,12 @@ export function buildMimeEmail({ from, to, subject, body, attachmentPath, attach
     return `${headers.join("\r\n")}\r\n${textPart}\r\n`;
   }
 
+  if (fs.statSync(attachmentPath).size > 12 * 1024 * 1024) throw new Error("The CV exceeds 12 MB.");
   const fileBuf = fs.readFileSync(attachmentPath);
+  const mimeType = /\.docx$/i.test(attachmentPath) ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/pdf";
   const safeName = String(attachmentFilename || path.basename(attachmentPath)).replace(/["\r\n]/g, "_");
   const attachPart = [
-    `Content-Type: application/pdf; name="${safeName}"`,
+    `Content-Type: ${mimeType}; name="${safeName}"`,
     `Content-Disposition: attachment; filename="${safeName}"`,
     `Content-Transfer-Encoding: base64`,
     ``,
@@ -130,7 +133,7 @@ function sendRawSmtp({ host, port, user, pass, from, to, mimeMessage }) {
       if (command !== null) sock.write(`${command}\r\n`);
       const reply = await readReply();
       if (!reply.split("\n").pop().startsWith(expectedPrefix)) {
-        throw new Error(`SMTP rejected command (${reply.split("\n").pop().slice(0, 120)})`);
+        throw new Error("SMTP rejected a command (" + reply.slice(0,3) + ").");
       }
       return reply;
     };
@@ -148,10 +151,10 @@ function sendRawSmtp({ host, port, user, pass, from, to, mimeMessage }) {
       sock.write(`${dotStuffed}\r\n.\r\n`);
       const accepted = await readReply();
       if (!accepted.split("\n").pop().startsWith("250")) {
-        throw new Error(`SMTP message rejected (${accepted.slice(0, 120)})`);
+        throw new Error("SMTP rejected the message (" + accepted.slice(0,3) + ").");
       }
       try { sock.write("QUIT\r\n"); sock.end(); } catch {}
-      resolve({ ok: true, reply: accepted.split("\n").pop().trim() });
+      resolve({ ok: true, reply: "SMTP accepted the message" });
     })().catch(fail);
   });
 }
@@ -227,7 +230,12 @@ export async function sendEmailApplication({ jobId, to, subject, body, attachCv 
     throw new Error("This connector requires a password-capable SMTP server with implicit TLS, usually port 465.");
   }
   if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(user)) throw new Error("SMTP sender must be an email address.");
-  const smtpRes = await sendRawSmtp({ host, port, user, pass, from: user, to: recipient, mimeMessage });
+  if (smtpSendActive) throw new Error("An email send is already in progress. Check the tracker before retrying.");
+  smtpSendActive = true;
+  let smtpRes;
+  try {
+    smtpRes = await sendRawSmtp({ host, port, user, pass, from: user, to: recipient, mimeMessage });
+  } finally { smtpSendActive = false; }
   appendSentLog({
     jobId: job?.id || null,
     company: job?.company || "",

@@ -4,6 +4,8 @@
  * @license MIT
  */
 import http from "node:http";
+import { randomBytes, randomUUID } from "node:crypto";
+import { webUrl } from "./web-safety.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -24,7 +26,7 @@ import {
 } from "./copilot-helpers.mjs";
 import { syncEmailOutcomes } from "./gmail-sync.mjs";
 import { discoverJobs } from "./discover.mjs";
-import { autofillJobInBrowser } from "./playwright-apply.mjs";
+import { approvedApplyOrigins, autofillJobInBrowser } from "./playwright-apply.mjs";
 import {
   tailorForJob,
   scoreJobMatch,
@@ -53,11 +55,13 @@ import {
 } from "./calendar-sync.mjs";
 
 loadEnvLocal();
-const HOST = process.env.HOST || "127.0.0.1";
+const requestedHost = process.env.HOST || "127.0.0.1";
+const loopbackHosts = ["localhost", "127.0.0.1", "[::1]", "::1"];
+const HOST = loopbackHosts.includes(requestedHost) ? requestedHost.replace(/^\[|\]$/g,"") : process.env.JOBAGENT_CONTAINER === "1" ? "0.0.0.0" : "127.0.0.1";
 const PORT = Number(process.env.JOB_COPILOT_PORT || 4456);
 let liveModelsCache = null;
 
-function renderAppHtml() {
+function renderAppHtml(nonce) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -187,7 +191,7 @@ function renderAppHtml() {
   <a class="link" href="https://github.com/sdhbyf2/local-jobagent/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy</a> &middot;
   <a class="link" href="https://github.com/sdhbyf2/local-jobagent/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
 </footer>
-<script>
+<script nonce="${nonce}">
 const APPLIED = ['Awaiting Response','Interview','Assessment','Offer','Interview Lost','Not Selected','Closed / On Hold','Email Bounced'];
 const IMAP_PRESETS = {
   gmail: { label:'Gmail (Google)', host:'imap.gmail.com', port:993, smtpHost:'smtp.gmail.com', smtpPort:465, note:'Enable 2-Step Verification and create a 16-char Google App Password.' },
@@ -195,6 +199,15 @@ const IMAP_PRESETS = {
   fastmail: { label:'Fastmail', host:'imap.fastmail.com', port:993, smtpHost:'smtp.fastmail.com', smtpPort:465, note:'Create an App Password with IMAP/SMTP access in Fastmail Settings.' }
 };
 let state = { jobs: [], profile: {}, config: {}, tab: 'applied', statusFilter: '', q: '', sort: 'newest', qSearch: '', qPortal: '', imapPreset: 'gmail', editingProfile: false, editingAi: false, expanded: {} };
+function safeLink(value) { try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : ''; } catch { return ''; } }
+function canAutoApply(j) { const url = safeLink(j.applyUrl); return url && !j.browserApplyAttempt && state.config.autoApplyOrigins?.includes(new URL(url).origin); }
+function jobLink(j) { const url = safeLink(j.applyUrl); return url ? '<a class="link" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(j.title) + ' &#8599;</a>' : esc(j.title); }
+function csvCell(value) { let text = String(value ?? ''); if (/^(?:[=+@-]|[\\t\\r\\n]|\\s+[=+@-])/.test(text)) text = String.fromCharCode(39) + text; return '"' + text.replace(/"/g, '""') + '"'; }
+let clippedJob = null;
+if (location.hash.startsWith('#clip=')) {
+  try { const value = JSON.parse(decodeURIComponent(location.hash.slice(6, 25000))); if (value && typeof value === 'object') { clippedJob = value; state.tab = 'add'; } } catch {}
+  history.replaceState(null, '', location.pathname + location.search);
+}
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm = j => APPLIED.includes(j.status) ? j.status : (j.status === 'Applied' ? 'Awaiting Response' : j.status);
 const daysAgo = iso => { if (!iso) return 0; const ms = new Date(iso).getTime(); return isNaN(ms) ? 0 : Math.max(0, Math.floor((Date.now() - ms) / 86400000)); };
@@ -247,7 +260,7 @@ function renderApplied() {
       : '';
     const main = '<tr class="ar-row">' +
       '<td class="lead" style="width:32%"><strong>' + esc(j.company) + '</strong><span class="sep">&middot;</span>' +
-        (j.applyUrl ? '<a class="link" href="' + esc(j.applyUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(j.title) + ' &#8599;</a>' : esc(j.title)) +
+        jobLink(j) +
         '<div class="meta">' + esc(j.location || '-') + ' &middot; ' + esc(j.portal || 'Portal') + followBadge + actionBadge + '</div></td>' +
       '<td data-label="Applied & Channel" style="width:20%"><strong>' + fmtDate(j.appliedAt || j.createdAt) + '</strong><div class="meta">' + esc(j.appliedVia || j.portal || 'Applied') + '</div></td>' +
       '<td data-label="Match" style="width:10%"><span class="badge">' + (j.matchScore || 80) + '%</span></td>' +
@@ -311,7 +324,7 @@ function renderApplied() {
     load();
   };
   el.querySelector('#btn-csv').onclick = () => {
-    const csv = ['Company,Role,Status,Reason,Portal,URL'].concat(applied.map(j => [j.company,j.title,norm(j),j.outcomeReason||'',j.portal||'',j.applyUrl||''].map(v => '"'+String(v||'').replace(/"/g,'""')+'"').join(','))).join('\\n');
+    const csv = ['Company,Role,Status,Reason,Portal,URL'].concat(applied.map(j => [j.company,j.title,norm(j),j.outcomeReason||'',j.portal||'',j.applyUrl||''].map(csvCell).join(','))).join('\\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'})); a.download = 'applied_roles.csv'; a.click();
   };
 }
@@ -339,9 +352,9 @@ function renderQueue() {
       '<span class="toolbar-meta">' + q.length + ' ready</span>' +
     '</div>' +
     '<div class="table-wrap"><table><thead><tr><th style="width:45%">Company &middot; Role</th><th style="width:25%">Location &middot; Portal</th><th style="width:30%">Actions</th></tr></thead><tbody>' +
-    (q.map(j => '<tr class="ar-row"><td class="lead"><strong>' + esc(j.company) + '</strong><span class="sep">&middot;</span><a class="link" href="' + esc(j.applyUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(j.title) + ' &#8599;</a>' + '<div class="meta">' + (j.matchScore ? 'Match: ' + esc(j.matchScore) + '%' : '') + srcBadge(j) + '</div></td>' +
+    (q.map(j => '<tr class="ar-row"><td class="lead"><strong>' + esc(j.company) + '</strong><span class="sep">&middot;</span>' + jobLink(j) + '<div class="meta">' + (j.matchScore ? 'Match: ' + esc(j.matchScore) + '%' : '') + srcBadge(j) + '</div></td>' +
       '<td data-label="Location">' + esc(j.location || '-') + ' &middot; ' + esc(j.portal || 'Portal') + '</td>' +
-      '<td data-label="Actions"><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn primary" data-fill="' + esc(j.id) + '">Auto-Fill</button> <button class="btn" data-tailor="' + esc(j.id) + '">Cover Letter &amp; Email</button> <button class="btn" data-mark="' + esc(j.id) + '">Mark Applied</button> <button class="btn" data-del="' + esc(j.id) + '">Delete</button></div></td></tr>').join('') || '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:24px">No roles matching your filter. Set your keywords in My Profile and click Run Discovery, or use Add Job.</td></tr>') +
+      '<td data-label="Actions"><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn primary" data-fill="' + esc(j.id) + '">Auto-Fill</button> ' + (canAutoApply(j) ? '<button class="btn" data-auto="' + esc(j.id) + '">Auto-Apply</button> ' : '') + (j.browserApplyAttempt ? '<span class="meta">Check previous submission</span> ' : '') + '<button class="btn" data-tailor="' + esc(j.id) + '">Cover Letter &amp; Email</button> <button class="btn" data-mark="' + esc(j.id) + '">Mark Applied</button> <button class="btn" data-del="' + esc(j.id) + '">Delete</button></div></td></tr>').join('') || '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:24px">No roles matching your filter. Set your keywords in My Profile and click Run Discovery, or use Add Job.</td></tr>') +
     '</tbody></table></div>';
   el.querySelector('#q-search').oninput = e => {
     const pos = e.target.selectionStart;
@@ -377,10 +390,18 @@ function renderAdd() {
       '<div class="field" style="grid-column:1/-1"><label>Job Description (optional — paste text for match scoring &amp; tailored CV/cover letter)</label><textarea rows="5" name="description" placeholder="Paste shift hours, required licences/skills, responsibilities, pay rate..."></textarea></div>' +
       '<div style="grid-column:1/-1"><button class="btn solid" type="submit">Add to Queue</button></div>' +
     '</form>';
-  el.querySelector('#add-form').onsubmit = async e => {
+  const form = el.querySelector('#add-form');
+  if (clippedJob) {
+    for (const field of ['title', 'company', 'location', 'portal', 'applyUrl', 'contactEmail', 'description']) {
+      if (typeof clippedJob[field] === 'string') form.elements.namedItem(field).value = clippedJob[field].slice(0, 4000);
+    }
+    clippedJob = null;
+  }
+  form.onsubmit = async e => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target).entries());
-    await post('/api/add-job', fd);
+    const result = await post('/api/add-job', fd);
+    if (!result.ok) { alert(result.error); return; }
     state.tab = 'queue';
     load();
   };
@@ -460,6 +481,7 @@ function renderProfile() {
       '<div class="field" style="grid-column:1/-1"><label>Personal Summary (used on open-ended text fields)</label><textarea rows="3" name="summary">' + esc(ans.summary||'') + '</textarea></div>' +
       '<div class="field" style="grid-column:1/-1"><label>Motivation Template (supports {company} and {role})</label><textarea rows="2" name="motivation">' + esc(ans.motivation||'') + '</textarea></div>' +
       '<div class="field" style="grid-column:1/-1"><label>Recent Project / Achievement</label><textarea rows="3" name="recentProjectOrAchievement">' + esc(ans.recentProjectOrAchievement||'') + '</textarea></div>' +
+      '<div class="field" style="grid-column:1/-1"><label>Approved Screening Answers (JSON object with exact question text)</label><textarea name="screening" rows="4">' + esc(JSON.stringify(ans.screening || {}, null, 2)) + '</textarea></div>' +
       '<div class="field" style="grid-column:1/-1"><label>Stakeholder / Client Example</label><textarea rows="2" name="stakeholderExample">' + esc(ans.stakeholderExample||'') + '</textarea></div>' +
       '<div style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn solid" type="submit">Save Profile</button><button class="btn" type="button" id="prof-cancel-btn">Cancel</button></div>' +
     '</form>';
@@ -629,9 +651,11 @@ function renderSettings() {
   const preset = IMAP_PRESETS[state.imapPreset] || IMAP_PRESETS.gmail;
   const snippet = 'GMAIL_USER=you@example.com\\nGMAIL_APP_PASSWORD=your_app_password\\nIMAP_HOST=' + preset.host + '\\nIMAP_PORT=' + preset.port + '\\nSMTP_HOST=' + preset.smtpHost + '\\nSMTP_PORT=' + preset.smtpPort;
   const baseUrl = window.location.origin;
-  const bmCode = "javascript:(()=>{const u=location.href,t=document.title,h=location.hostname.replace(/^www\\\\./,'');fetch('" + baseUrl + "/api/add-job',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({company:h,title:t,portal:h,applyUrl:u})}).then(r=>r.ok?alert('Saved to Local JobAgent!'):alert('Could not save job.')).catch(()=>alert('Start Local JobAgent on " + baseUrl + " first.'));})();";
+  const bmCode = "javascript:(()=>{const job={applyUrl:location.href,title:document.title,company:location.hostname,portal:location.hostname};window.open(" + JSON.stringify(baseUrl + '/#clip=') + "+encodeURIComponent(JSON.stringify(job)),'_blank','noopener,noreferrer');})()";
   const rows = [
     ['Email / IMAP Status', c.imapConfigured ? 'Configured (' + c.imapHost + ':' + c.imapPort + ')' : 'Not set — add credentials in .env.local'],
+    ['Automatic browser submissions', c.autoApplyOrigins?.length ? 'Enabled for configured destinations only' : 'Off. Set AUTO_APPLY_ORIGINS in .env.local to opt in.'],
+    ['Cloud AI drafting', c.cloudAiAllowed ? 'Allowed when a provider is configured' : 'Off. Offline drafting or local Ollama only.'],
     ['SMTP Email Apply', c.smtpConfigured ? 'Configured (daily cap: ' + c.dailyLimit + ')' : 'Not set — add SMTP / App Password in .env.local'],
     ['Master CV File', c.cvFound ? 'Found in cv/ folder' : 'Missing — add your PDF in cv/ and set path in My Profile'],
     ['Active AI Fallback Chain', c.aiProvider || 'local-deterministic ($0 offline)'],
@@ -914,15 +938,20 @@ document.addEventListener('click', async e => {
   const mk = e.target.closest('[data-mark]'); if (mk) { await post('/api/status', { id: mk.dataset.mark, status: 'Awaiting Response' }); load(); return; }
   const tl = e.target.closest('[data-tailor]'); if (tl) { const job = state.jobs.find(j => j.id === tl.dataset.tailor); if (!job) return; tl.textContent = 'Drafting...'; const d = await post('/api/tailor', { id: job.id }); tl.textContent = 'Cover Letter & Email'; if (d.ok) openTailorModal(job, d, false); else alert(d.error || 'Could not draft'); return; }
   const fu = e.target.closest('[data-followup]'); if (fu) { const job = state.jobs.find(j => j.id === fu.dataset.followup); if (!job) return; const d = await post('/api/followup-draft', { id: job.id }); if (d.ok) openTailorModal(job, d, true); return; }
-  const fl = e.target.closest('[data-fill]');
+  const fl = e.target.closest('[data-fill], [data-auto]');
   if (fl) {
-    const job = state.jobs.find(j => j.id === fl.dataset.fill);
-    if (!job || !confirm('Open this application and fill known profile fields? Review the form and attach your CV in Chrome.')) return;
+    const auto = Boolean(fl.dataset.auto);
+    const job = state.jobs.find(j => j.id === (fl.dataset.auto || fl.dataset.fill));
+    if (!job) return;
+    const attachment = auto && state.config.cvFound ? 'master' : 'none';
+    const details = auto ? ['Submit automatically if all required answers are verified?', job.title + ' at ' + job.company, safeLink(job.applyUrl), 'Attachment: ' + (attachment === 'master' ? state.profile.cv.masterFile : 'None')].join(String.fromCharCode(10)) : 'Open this application and fill known profile fields? Review the answers and CV in Chrome.';
+    if (!confirm(details)) return;
     fl.disabled = true;
     try {
-      const result = await post('/api/autofill', { id: job.id });
+      const result = await post('/api/autofill', { id: job.id, autoSubmit: auto, confirmed: auto, attachment });
       if (!result.ok) { alert(result.error || 'Could not open the form.'); return; }
-      alert(result.blockedReason || ['Review and submit in Chrome.', 'Filled: ' + (result.filledFields.join(', ') || 'None'), 'Required fields to check: ' + (result.requiredFields.join(', ') || 'None detected')].join(String.fromCharCode(10)));
+      alert([result.blockedReason || 'Review in Chrome.', 'Filled: ' + (result.filledFields.join(', ') || 'None'), 'Required fields to check: ' + (result.requiredFields.join(', ') || 'None detected')].join(String.fromCharCode(10)));
+      await load();
     } finally { fl.disabled = false; }
     return;
   }
@@ -940,12 +969,14 @@ load();
 }
 
 async function readJson(req) {
-  let raw = "";
+  const chunks = [];
+  let size = 0;
   for await (const chunk of req) {
-    raw += chunk;
-    if (raw.length > 1024 * 1024) throw new SyntaxError("Request too large");
+    size += chunk.length;
+    if (size > 1024 * 1024) throw new SyntaxError("Request too large");
+    chunks.push(chunk);
   }
-  const payload = raw ? JSON.parse(raw) : {};
+  const payload = size ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new SyntaxError("Expected a JSON object");
   return payload;
 }
@@ -953,8 +984,7 @@ async function readJson(req) {
 async function handleRequest(req, res) {
   const authority = new URL("http://" + (req.headers.host || "localhost"));
   const host = authority.hostname;
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(host);
-  const privateLan = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host) && /^\d+\.\d+\.\d+\.\d+$/.test(host);
+  const loopback = loopbackHosts.includes(host);
   const url = new URL(req.url, authority);
   const send = (code, data) => {
     res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" });
@@ -963,8 +993,10 @@ async function handleRequest(req, res) {
 
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Referrer-Policy", "no-referrer");
-  if (!loopback && !(HOST === "0.0.0.0" && privateLan) && host !== HOST) return send(403, { ok: false, error: "Use the local dashboard address." });
-  if (req.method === "POST" && url.pathname !== "/api/add-job") {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  if (!loopback) return send(403, { ok: false, error: "Use the local dashboard address." });
+  if (req.method === "POST") {
     if ((req.headers.origin && req.headers.origin !== authority.origin) || req.headers["sec-fetch-site"] === "cross-site") {
       return send(403, { ok: false, error: "Use the local dashboard to make changes." });
     }
@@ -979,8 +1011,10 @@ async function handleRequest(req, res) {
     return;
   }
   if (req.method === "GET" && url.pathname === "/") {
+    const nonce = randomBytes(18).toString("base64");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'nonce-" + nonce + "'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(renderAppHtml());
+    res.end(renderAppHtml(nonce));
     return;
   }
   if (req.method === "GET" && url.pathname === "/api/health") {
@@ -1006,9 +1040,11 @@ async function handleRequest(req, res) {
         imapPort: Number(process.env.IMAP_PORT || 993),
         syncSince: process.env.GMAIL_SYNC_SINCE || "Rolling 90 days",
         dailyLimit: Math.max(1, Number(process.env.AUTO_EMAIL_DAILY_LIMIT || 15)),
-        hostLabel: HOST === "0.0.0.0" ? "0.0.0.0 (LAN mode)" : `${HOST} (local only)`,
+        hostLabel: "Loopback access only",
         aiProvider,
         configuredAiCount: configuredAi.length,
+        autoApplyOrigins: approvedApplyOrigins(),
+        cloudAiAllowed: process.env.ALLOW_CLOUD_AI === "true",
         aiPrefs: {
           order: resolveProviderOrder(process.env, aiPrefs),
           taskTiers: { ...DEFAULT_TASK_TIERS, ...(aiPrefs.taskTiers || {}) },
@@ -1086,15 +1122,6 @@ async function handleRequest(req, res) {
     } catch (err) {
       return send(500, { ok: false, error: err?.message || "Could not generate draft" });
     }
-  }
-  if (req.method === "OPTIONS" && url.pathname === "/api/add-job") {
-    res.writeHead(204, {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
-    });
-    res.end();
-    return;
   }
   if (req.method === "GET" && url.pathname === "/api/calendar-feed.ics") {
     const tok = url.searchParams.get("token") || "";
@@ -1193,21 +1220,21 @@ async function handleRequest(req, res) {
   if (req.method === "POST" && url.pathname === "/api/add-job") {
     const b = await readJson(req);
     const rawUrl = String(b.applyUrl || "").trim();
-    if (rawUrl && !/^https?:\/\//i.test(rawUrl)) {
-      res.writeHead(400, { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" });
-      res.end(JSON.stringify({ ok: false, error: "Only http:// or https:// job URLs are allowed." }));
-      return;
-    }
+    const applyUrl = webUrl(rawUrl);
+    if (rawUrl && !applyUrl) return send(400, { ok: false, error: "Enter an HTTP or HTTPS job URL without embedded credentials." });
+    const company = String(b.company || "").trim().slice(0,200);
+    const title = String(b.title || "").trim().slice(0,200);
+    if (!company || !title) return send(400, { ok: false, error: "Employer and role title are required." });
     const jobs = loadTracker();
     const rawEmail = String(b.contactEmail || "").trim();
     const description = String(b.description || "").trim().slice(0, 4000);
     const entry = {
-      id: `job-${Date.now().toString(36)}`,
-      company: String(b.company || "").trim(),
-      title: String(b.title || "").trim(),
+      id: randomUUID(),
+      company,
+      title,
       location: String(b.location || "").trim(),
       portal: String(b.portal || "Manual").trim(),
-      applyUrl: rawUrl,
+      applyUrl: applyUrl?.href || "",
       contactEmail: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) ? rawEmail : "",
       description,
       status: "Ready to Apply",
@@ -1220,9 +1247,7 @@ async function handleRequest(req, res) {
     entry.missingKeywords = match.missing;
     jobs.unshift(entry);
     saveTracker(jobs);
-    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" });
-    res.end(JSON.stringify({ ok: true, job: entry }));
-    return;
+    return send(200, { ok: true, job: entry });
   }
   if (req.method === "POST" && url.pathname === "/api/status") {
     const b = await readJson(req);
@@ -1298,8 +1323,16 @@ async function handleRequest(req, res) {
       excludeKeywords: b.excludeKeywords === undefined ? cur.preferences?.excludeKeywords : String(b.excludeKeywords).split(",").map((x) => x.trim()).filter(Boolean),
       rssFeeds: b.rssFeeds === undefined ? cur.preferences?.rssFeeds : String(b.rssFeeds).split(",").map((x) => x.trim()).filter((x) => /^https?:\/\//i.test(x)),
     };
+    let screening = cur.answers?.screening;
+    if (typeof b.screening === "string") {
+      try { screening = JSON.parse(b.screening.trim() || "{}"); } catch { return send(400,{ok:false,error:"Screening answers must be a JSON object."}); }
+      if (!screening || typeof screening !== "object" || Array.isArray(screening) || Object.entries(screening).some(([q,a]) => !q.trim() || typeof a !== "string")) {
+        return send(400,{ok:false,error:"Use exact question text and a confirmed text answer."});
+      }
+    }
     cur.answers = {
       ...(cur.answers || {}),
+      screening,
       summary: b.summary ?? cur.answers?.summary,
       motivation: b.motivation ?? cur.answers?.motivation,
       recentProjectOrAchievement: b.recentProjectOrAchievement ?? cur.answers?.recentProjectOrAchievement,
@@ -1324,8 +1357,35 @@ async function handleRequest(req, res) {
       if (!job) return send(404, { ok: false, error: "Job not found" });
       const missing = missingApplicationFields(loadProfile());
       if (missing.length) return send(400, { ok: false, error: "Complete your application profile: " + missing.join(", ") });
-      if (!/^https?:\/\//i.test(job.applyUrl || "")) return send(400, { ok: false, error: "Provide an HTTP or HTTPS application URL." });
-      return send(200, await autofillJobInBrowser(job));
+      const target = webUrl(job.applyUrl,{httpsOnly:true});
+      if (!target) return send(400, { ok: false, error: "Use a public HTTPS application URL." });
+      const autoSubmit = b.autoSubmit === true;
+      if (autoSubmit && (b.confirmed !== true || !approvedApplyOrigins().includes(target.origin))) {
+        return send(403,{ok:false,error:"Confirm this application and enable its origin in AUTO_APPLY_ORIGINS first."});
+      }
+      const attachment = autoSubmit && b.attachment === "master" ? "master" : "none";
+      const priorAttempt = item => (item.id === job.id || item.applyUrl === job.applyUrl)
+        && (item.browserApplyAttempt || item.appliedAt || APPLIED_STATUSES.includes(item.status));
+      if (autoSubmit && jobs.some(priorAttempt)) return send(409,{ok:false,error:"A previous application or submission attempt is already recorded."});
+      const result = await autofillJobInBrowser(job, { autoSubmit, attachment, beforeSubmit() {
+        const current = loadTracker();
+        const entry = current.find(item => item.id === job.id && item.applyUrl === job.applyUrl);
+        if (!entry || entry.status !== "Ready to Apply" || current.some(priorAttempt)) return false;
+        entry.browserApplyAttempt = new Date().toISOString();
+        saveTracker(current);
+        return true;
+      } });
+      if (result.submitted) {
+        const current = loadTracker();
+        const entry = current.find(item => item.id === job.id);
+        if (entry) {
+          entry.status = "Awaiting Response";
+          entry.appliedAt = new Date().toISOString();
+          entry.appliedVia = "Browser (confirmed)";
+          saveTracker(current);
+        }
+      }
+      return send(200, result);
     } catch (err) {
       return send(500, { ok: false, error: err?.message || "Playwright autofill failed" });
     }
@@ -1346,6 +1406,6 @@ server.listen(PORT, HOST, () => {
   const displayHost = HOST === "0.0.0.0" ? "localhost (and your LAN IP on trusted Wi-Fi)" : HOST;
   console.log(`Local JobAgent running at http://${displayHost}:${PORT}`);
   if (HOST === "0.0.0.0") {
-    console.log("Warning: Dashboard has no login wall. Use only on trusted home Wi-Fi or Tailscale — never expose publicly.");
+    console.log("Container mode: publish the dashboard port on loopback only.");
   }
 });

@@ -8,6 +8,7 @@
  * Never logs or returns access tokens, refresh tokens, client secrets, or App Passwords.
  */
 import fs from "node:fs";
+import { webUrl } from "./web-safety.mjs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -96,16 +97,17 @@ export function buildCalendarEventModel(job = {}) {
       : st === "Offer"
         ? `Offer Review: ${job.company || "Employer"} — ${job.title || "Role"}`
         : `Follow up: ${job.company || "Employer"} — ${job.title || "Role"}`;
+  const url = webUrl(job.applyUrl)?.href || "";
   const description = [
     `Status: ${st}`,
     job.portal ? `Portal: ${job.portal}` : "",
     job.location ? `Location: ${job.location}` : "",
     job.outcomeReason ? `Notes: ${job.outcomeReason}` : "",
-    job.applyUrl && /^https?:\/\//i.test(job.applyUrl) ? `Link: ${job.applyUrl}` : "",
+    url ? "Link: " + url : "",
     "Synced by Local JobAgent (https://github.com/sdhbyf2/local-jobagent)",
   ].filter(Boolean).join("\n");
   const uid = `${String(job.id || "job").replace(/[^a-zA-Z0-9._-]/g, "-")}`;
-  return { uid, summary, description, location: String(job.location || ""), url: job.applyUrl || "", start, end, status: st };
+  return { uid, summary, description, location: String(job.location || ""), url, start, end, status: st };
 }
 
 export function buildGoogleAuthUrl(env = process.env, redirectUri = "") {
@@ -222,11 +224,14 @@ export async function syncGoogleCalendar(jobs, { env = process.env, dryRun = fal
 }
 
 export async function syncCalDav(jobs, { env = process.env, dryRun = false, fetchImpl = fetch } = {}) {
-  const baseUrl = String(env.CALDAV_URL || "").trim().replace(/\/?$/, "/");
-  if (!/^https?:\/\//i.test(baseUrl)) throw new Error("CALDAV_URL must start with https:// (or http:// for local Nextcloud).");
+  const configured = webUrl(String(env.CALDAV_URL || "").trim());
+  if (!configured || configured.search || configured.hash || (configured.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(configured.hostname))) {
+    throw new Error("Use an HTTPS CalDAV collection or a local loopback URL.");
+  }
+  const baseUrl = configured.href.replace(/\/?$/, "/");
   const auth = `Basic ${Buffer.from(`${env.CALDAV_USER}:${env.CALDAV_PASS}`).toString("base64")}`;
   if (dryRun) {
-    const response = await fetchImpl(baseUrl, { method: "PROPFIND", headers: { Authorization: auth, Depth: "0" }, signal: AbortSignal.timeout(15000) });
+    const response = await fetchImpl(baseUrl, { method: "PROPFIND", headers: { Authorization: auth, Depth: "0" }, redirect: "error", signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error("CalDAV access test failed (HTTP " + response.status + ").");
   }
   let upserted = 0, deleted = 0, planned = 0;
@@ -237,7 +242,7 @@ export async function syncCalDav(jobs, { env = process.env, dryRun = false, fetc
     const eventUrl = `${baseUrl}local-jobagent-${ev.uid}.ics`;
     if (action === "delete" && job.caldavSynced) {
       if (dryRun) { planned += 1; continue; }
-      const r = await fetchImpl(eventUrl, { method: "DELETE", headers: { Authorization: auth }, signal: AbortSignal.timeout(15000) });
+      const r = await fetchImpl(eventUrl, { method: "DELETE", headers: { Authorization: auth }, redirect: "error", signal: AbortSignal.timeout(15000) });
       if (r.ok || r.status === 404 || r.status === 410) {
         delete job.caldavSynced;
         deleted += 1;
@@ -251,6 +256,7 @@ export async function syncCalDav(jobs, { env = process.env, dryRun = false, fetc
       method: "PUT",
       headers: { Authorization: auth, "Content-Type": "text/calendar; charset=utf-8" },
       body: ics,
+      redirect: "error",
       signal: AbortSignal.timeout(15000),
     });
     if (!r.ok && r.status !== 201 && r.status !== 204) {

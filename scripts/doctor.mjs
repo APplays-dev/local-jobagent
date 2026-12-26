@@ -91,13 +91,9 @@ export function runDoctor({ env = null, profile = null, aiPrefs = null } = {}) {
 
   // 7) Server binding safety
   const host = String(activeEnv.HOST || "127.0.0.1");
-  checks.push({
-    name: "Server binding",
-    status: host === "0.0.0.0" ? "warn" : "ok",
-    detail: host === "0.0.0.0"
-      ? "0.0.0.0 (LAN mode — use only on trusted Wi-Fi or Tailscale, no login wall)"
-      : `${host} (local only)`,
-  });
+  const container = activeEnv.JOBAGENT_CONTAINER === "1";
+  const loopback = ["localhost","127.0.0.1","::1","[::1]"].includes(host);
+  checks.push({ name:"Server binding", status:loopback || container ? "ok" : "warn", detail: container ? "Container mode. Publish the host port on loopback only." : loopback ? "Loopback access only" : "Non-loopback HOST is ignored outside the Docker setup" });
 
   const require = createRequire(import.meta.url);
   let bundledBrowser = "";

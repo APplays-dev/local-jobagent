@@ -21,6 +21,9 @@ jobs:
           node-version: ${{ matrix.node-version }}
       - name: Install locked dependencies
         run: npm ci
+      - name: Audit production dependencies
+        if: matrix.node-version == 22
+        run: npm audit --omit=dev --audit-level=high
       - name: Check release privacy
         run: npm run check:release
       - name: Syntax check scripts

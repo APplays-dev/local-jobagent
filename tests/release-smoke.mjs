@@ -14,9 +14,10 @@ let child;
 let browser;
 let submissions = 0;
 const fixture = createServer((req, res) => {
-  if (req.method === "POST") submissions++;
   res.setHeader("Content-Type", "text/html");
-  res.end('<form method="post"><label>First name<input name="first"></label><label>Email<input type="email" name="email"></label><label>Expected CTC<input name="ctc" required></label><label>Government ID<input name="identity" required></label><button type="submit">Submit</button></form>');
+  if (req.method === "POST") { submissions++; req.resume(); res.end("<h1>Thank you for your application</h1>"); return; }
+  const extras = req.url === "/blocked" ? '<label>Government ID<input name="identity" required></label>' : req.url === "/captcha" ? '<div class="h-captcha">Verify you are human</div>' : "";
+  res.end('<h1>Job Application</h1><form method="post"><label>First name<input name="first" required></label><label>Email<input type="email" name="email" required></label><label>Expected CTC<input name="ctc" required></label>' + extras + '<button type="submit">Submit</button></form>');
 });
 fixture.listen(0, "127.0.0.1");
 await once(fixture, "listening");
@@ -56,7 +57,11 @@ try {
   helpers.saveTracker([]);
 
   const bootstrap = "import { chromium } from 'playwright';\n" +
-    "const launch = chromium.launchPersistentContext.bind(chromium);\nchromium.launchPersistentContext = (dir, opts) => launch(dir, { ...opts, headless: true });\n" +
+    "const launch = chromium.launchPersistentContext.bind(chromium);\n" +
+    "chromium.launchPersistentContext = async (dir, opts) => { const context = await launch(dir, { ...opts, headless: true }); " +
+    "await context.route('https://1.1.1.1/**', async route => { const request = route.request(); const response = await fetch(" +
+    JSON.stringify("http://127.0.0.1:" + fixture.address().port) +
+    " + new URL(request.url()).pathname, { method:request.method() }); await route.fulfill({status:response.status,contentType:'text/html',body:await response.text()}); }); return context; };\n" +
     "await import('./scripts/server.mjs');";
   await writeFile(path.join(work, "bootstrap.mjs"), bootstrap);
   const reserved = createServer().listen(0, "127.0.0.1");
@@ -65,7 +70,7 @@ try {
   await new Promise(resolve => reserved.close(resolve));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     /^(path|systemroot|windir|temp|tmp|home|userprofile|appdata|localappdata|playwright_browsers_path|programfiles.*)$/i.test(key)));
-  child = spawn(process.execPath, ["bootstrap.mjs"], { cwd: work, env: { ...env, HOST:"127.0.0.1", JOB_COPILOT_PORT:String(port) }, stdio:["ignore","pipe","inherit"] });
+  child = spawn(process.execPath, ["bootstrap.mjs"], { cwd: work, env: { ...env, HOST:"127.0.0.1", JOB_COPILOT_PORT:String(port), AUTO_APPLY_ORIGINS:"https://1.1.1.1" }, stdio:["ignore","pipe","inherit"] });
   await Promise.race([once(child.stdout, "data"), once(child, "exit").then(() => { throw Error("Server exited before startup"); })]);
   const base = "http://127.0.0.1:" + port;
   async function api(route, body, status = 200) {
@@ -77,10 +82,20 @@ try {
   assert.equal((await (await api("/api/data")).json()).profile.fullName, "");
   browser = await launchBrowser();
   const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
   const browserErrors = [];
   page.on("pageerror", e => browserErrors.push(e.message));
   page.on("dialog", dialog => dialog.accept());
-  await page.goto(base);
+  const landing = await page.goto(base);
+  assert.match(landing.headers()["content-security-policy"], /frame-ancestors 'none'/);
+  assert.equal(landing.headers()["x-content-type-options"],"nosniff");
+  const unrelated = await fetch(base+"/api/add-job",{method:"POST",headers:{"Content-Type":"application/json",Origin:"https://example.invalid"},body:"{}"});
+  assert.equal(unrelated.status,403);
+  const clip = {company:"Fixture Employer",title:"Fixture role",applyUrl:"https://example.invalid/role"};
+  await page.goto(base+"?capture#clip="+encodeURIComponent(JSON.stringify(clip)));
+  assert.equal(await page.locator('#add-form [name="title"]').inputValue(),clip.title);
+  assert.equal((await (await api("/api/data")).json()).jobs.length,0);
+  await page.goto(base+"?dashboard");
   for (const name of ["Applied Roles", "Ready Queue", "Insights", "Add Job", "My Profile", "Settings", "My Profile", "Edit Profile"]) {
     await page.getByRole("button", { name, exact:true }).click();
   }
@@ -97,7 +112,7 @@ try {
   const saved = JSON.parse(await readFile(path.join(work,"config/profile.json"),"utf8"));
   assert.equal(saved.location,"Bengaluru, India");
   assert.equal(saved.preferences.indiaOnly,true);
-  const { job } = await (await api("/api/add-job", { title:"Engineer", company:"Example Employer", applyUrl:"http://127.0.0.1:" + fixture.address().port })).json();
+  const { job } = await (await api("/api/add-job", { title:"Engineer", company:"Example Employer", applyUrl:"https://1.1.1.1/blocked" })).json();
   const mail = { jobId:job.id, to:"recruiter@fixture.invalid", subject:"Fixture mail", body:"Fixture draft", attachment:"master" };
   assert.match((await (await api("/api/email-apply", mail, 400)).json()).error, /confirm/i);
   assert.match((await (await api("/api/email-apply", {...mail, dryRun:true}, 400)).json()).error, /CV/);
@@ -111,10 +126,26 @@ try {
   assert.ok(result.filledFields.includes("Expected CTC"));
   assert.ok(result.requiredFields.includes("Government ID"));
   assert.equal(helpers.loadTracker()[0].status,"Ready to Apply");
+  const blocked = await (await api("/api/autofill", {id:job.id,autoSubmit:true,confirmed:true})).json();
+  assert.ok(blocked.requiredFields.includes("Government ID"));
+  assert.equal(blocked.attempted,false);
+  const {job:captcha} = await (await api("/api/add-job",{title:"CAPTCHA fixture", company:"Test Fixture",applyUrl:"https://1.1.1.1/captcha"})).json();
+  const gated = await (await api("/api/autofill",{id:captcha.id,autoSubmit:true,confirmed:true})).json();
+  assert.equal(gated.filled,0);
+  assert.equal(gated.attempted,false);
+  assert.equal(submissions,0);
+  const {job:eligible} = await (await api("/api/add-job",{title:"Complete fixture",company:"Test Fixture",applyUrl:"https://1.1.1.1/complete"})).json();
+  await api("/api/autofill",{id:eligible.id,autoSubmit:true},403);
+  const submitted = await (await api("/api/autofill",{id:eligible.id,autoSubmit:true,confirmed:true})).json();
+  assert.equal(submitted.submitted,true,JSON.stringify(submitted));
+  assert.equal(submissions,1);
+  assert.equal(helpers.loadTracker().find(item=>item.id===eligible.id).status,"Awaiting Response");
+  await api("/api/autofill",{id:eligible.id,autoSubmit:true,confirmed:true},409);
+  assert.equal(submissions,1);
   await api("/api/status",{id:job.id,status:"Interview",interviewAt:"2027-01-15T15:00:00Z"});
   assert.match(await (await api("/api/calendar-all.ics")).text(), /BEGIN:VEVENT/);
   assert.deepEqual(browserErrors,[]);
-  console.log("Fresh dashboard, India discovery, review-only prefill, email preview, PDF and calendar smoke passed.");
+  console.log("Fresh dashboard, India discovery, review-only prefill, opt-in auto-apply, challenge holds, email preview, PDF and calendar smoke passed.");
 } finally {
   if (browser) await browser.close();
   if (child?.exitCode === null && child.signalCode === null) {
