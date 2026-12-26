@@ -34,7 +34,7 @@ export function getOrCreateCalendarFeedToken(env = process.env) {
     if (saved.length >= 16) return saved;
   }
   const tok = crypto.randomBytes(24).toString("hex");
-  fs.writeFileSync(FEED_TOKEN_FILE, tok, "utf8");
+  fs.writeFileSync(FEED_TOKEN_FILE, tok, { encoding: "utf8", mode: 0o600 });
   return tok;
 }
 
@@ -164,7 +164,11 @@ async function fetchGoogleAccessToken(env, fetchImpl = fetch) {
 export async function syncGoogleCalendar(jobs, { env = process.env, dryRun = false, fetchImpl = fetch } = {}) {
   const calId = encodeURIComponent(String(env.GOOGLE_CALENDAR_ID || "primary").trim() || "primary");
   const token = await fetchGoogleAccessToken(env, fetchImpl);
-  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+  if (dryRun) {
+    const response = await fetchImpl("https://www.googleapis.com/calendar/v3/calendars/" + calId + "/events?maxResults=1", { headers, signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error("Google Calendar access test failed (HTTP " + response.status + ").");
+  }
   let created = 0, updated = 0, deleted = 0, planned = 0;
 
   for (const job of jobs) {
@@ -221,6 +225,10 @@ export async function syncCalDav(jobs, { env = process.env, dryRun = false, fetc
   const baseUrl = String(env.CALDAV_URL || "").trim().replace(/\/?$/, "/");
   if (!/^https?:\/\//i.test(baseUrl)) throw new Error("CALDAV_URL must start with https:// (or http:// for local Nextcloud).");
   const auth = `Basic ${Buffer.from(`${env.CALDAV_USER}:${env.CALDAV_PASS}`).toString("base64")}`;
+  if (dryRun) {
+    const response = await fetchImpl(baseUrl, { method: "PROPFIND", headers: { Authorization: auth, Depth: "0" }, signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error("CalDAV access test failed (HTTP " + response.status + ").");
+  }
   let upserted = 0, deleted = 0, planned = 0;
 
   for (const job of jobs) {

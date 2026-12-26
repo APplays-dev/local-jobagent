@@ -1,9 +1,9 @@
 {
   "name": "local-jobagent",
   "private": true,
-  "version": "1.4.2",
+  "version": "1.4.3",
   "type": "module",
-  "description": "Portable, role-agnostic local Job Application Copilot with responsive Applied Roles tracker, Gmail IMAP outcome sync, Gmail SMTP email apply, and Playwright browser autofill.",
+  "description": "Local-first job search tracker, review-first browser prefill, CV drafting, email and calendar tools.",
   "author": "sdhbyf2 (https://github.com/sdhbyf2)",
   "license": "MIT",
   "homepage": "https://github.com/sdhbyf2/local-jobagent",
@@ -22,7 +22,9 @@
     "sync-calendar:dry": "node scripts/calendar-sync.mjs --dry-run",
     "discover": "node scripts/discover.mjs",
     "tailor": "node scripts/tailor.mjs",
-    "email-apply": "node scripts/email-apply.mjs"
+    "email-apply": "node scripts/email-apply.mjs",
+    "check:release": "node scripts/check-release.mjs",
+    "test:smoke": "node tests/release-smoke.mjs"
   },
   "dependencies": {
     "playwright": "^1.55.0"

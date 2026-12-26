@@ -12,6 +12,7 @@ import {
   getPreferredCvPath,
   loadEnvLocal,
   loadProfile,
+  missingApplicationFields,
   loadSentLog,
   loadTracker,
   saveTracker,
@@ -155,13 +156,16 @@ function sendRawSmtp({ host, port, user, pass, from, to, mimeMessage }) {
   });
 }
 
-export async function sendEmailApplication({ jobId, to, subject, body, attachCv = true, dryRun = false }) {
+export async function sendEmailApplication({ jobId, to, subject, body, attachCv = true, attachment = "preferred", dryRun = false, confirmed = false, reviewedAttachment }) {
   loadEnvLocal();
   const user = process.env.SMTP_USER || process.env.GMAIL_USER || "";
   const pass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || "";
   const host = process.env.SMTP_HOST || "smtp.gmail.com";
   const port = Number(process.env.SMTP_PORT || 465);
   const dailyCap = Math.max(1, Number(process.env.AUTO_EMAIL_DAILY_LIMIT || 15));
+
+  if (!dryRun && !confirmed) throw new Error("Review the recipient, message and CV, then explicitly confirm sending.");
+  if (!["preferred", "master", "tailored"].includes(attachment)) throw new Error("Choose a master or tailored CV.");
 
   const recipient = String(to || "").trim();
   if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(recipient)) {
@@ -180,10 +184,18 @@ export async function sendEmailApplication({ jobId, to, subject, body, attachCv 
   }
 
   const profile = loadProfile();
+  const missing = missingApplicationFields(profile);
+  if (missing.length) throw new Error("Complete your application profile: " + missing.join(", "));
   const jobs = loadTracker();
   const job = jobId ? jobs.find((j) => j.id === jobId) : null;
-  const cvPath = attachCv ? getPreferredCvPath(job, profile) : null;
-  const uploadName = profile?.cv?.uploadFilename || (cvPath ? path.basename(cvPath) : undefined);
+  const cvPath = attachCv ? getPreferredCvPath(job, profile, attachment) : null;
+  if (attachCv && !cvPath) throw new Error("The selected CV is unavailable. Add a master CV or generate a tailored PDF before sending.");
+  const extension = cvPath ? path.extname(cvPath) : "";
+  const name = cvPath ? path.basename(profile?.cv?.uploadFilename || cvPath, path.extname(profile?.cv?.uploadFilename || cvPath)) : "";
+  const uploadName = cvPath ? name.replace(/[\r\n"]/g, "_") + extension : null;
+  if (!dryRun && reviewedAttachment !== undefined && reviewedAttachment !== uploadName) {
+    throw new Error("The attachment changed after review. Preview the message again.");
+  }
 
   const finalSubject = String(subject || (job ? `Application: ${job.title} — ${profile.fullName || ""}`.trim() : "Job Application")).trim();
   const finalBody = String(body || job?.tailoredCoverLetter || profile?.answers?.summary || "").trim();
@@ -211,6 +223,10 @@ export async function sendEmailApplication({ jobId, to, subject, body, attachCv 
     };
   }
 
+  if (port === 587 || /(?:^|\.)(?:outlook\.com|office365\.com)$/i.test(host)) {
+    throw new Error("This connector requires a password-capable SMTP server with implicit TLS, usually port 465.");
+  }
+  if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(user)) throw new Error("SMTP sender must be an email address.");
   const smtpRes = await sendRawSmtp({ host, port, user, pass, from: user, to: recipient, mimeMessage });
   appendSentLog({
     jobId: job?.id || null,
@@ -251,6 +267,9 @@ if (process.argv[1] === __filename) {
     to: get("--to"),
     subject: get("--subject"),
     body: get("--body"),
+    attachCv: !args.includes("--no-cv"),
+    attachment: get("--attachment") || "preferred",
+    confirmed: args.includes("--confirm"),
     dryRun: args.includes("--dry-run"),
   })
     .then((r) => console.log(JSON.stringify(r, null, 2)))

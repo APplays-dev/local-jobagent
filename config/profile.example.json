@@ -1,0 +1,57 @@
+{
+  "fullName": "",
+  "firstName": "",
+  "lastName": "",
+  "email": "",
+  "phone": "",
+  "location": "",
+  "addressLine1": "",
+  "city": "",
+  "postcode": "",
+  "country": "",
+  "links": {
+    "linkedin": "",
+    "portfolio": "",
+    "github": "",
+    "other": ""
+  },
+  "cv": {
+    "masterFile": "",
+    "uploadFilename": ""
+  },
+  "experience": [],
+  "preferences": {
+    "targetRoles": [],
+    "searchKeywords": [],
+    "searchLocation": "",
+    "excludeKeywords": [],
+    "salaryExpectation": "",
+    "noticePeriod": "",
+    "availability": "",
+    "certifications": "",
+    "openToHybridOrOnsite": true,
+    "openToRemote": true,
+    "requiresVisaSponsorship": false,
+    "workAuthorizationNote": "",
+    "yearsExperience": {
+      "overall": ""
+    },
+    "education": {
+      "university": "",
+      "degree": "",
+      "graduationYear": ""
+    },
+    "currentCtc": "",
+    "expectedCtc": "",
+    "indiaOnly": false,
+    "atsBoards": [],
+    "rssFeeds": []
+  },
+  "answers": {
+    "summary": "",
+    "motivation": "",
+    "recentProjectOrAchievement": "",
+    "stakeholderExample": "",
+    "additionalNotes": ""
+  }
+}

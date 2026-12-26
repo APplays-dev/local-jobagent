@@ -7,14 +7,15 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import {
-  ROOT_DIR,
   STORAGE_DIR,
   ENV_LOCAL_PATH,
   PROFILE_FILE,
   loadEnvLocal,
   loadProfile,
+  missingApplicationFields,
   loadAiPreferences,
   getMasterCvPath,
 } from "./copilot-helpers.mjs";
@@ -40,32 +41,18 @@ export function runDoctor({ env = null, profile = null, aiPrefs = null } = {}) {
     detail: `v${process.versions.node}${nodeMajor >= 20 ? "" : " (requires >= 20)"}`,
   });
 
-  // 2) config/profile.json placeholder check (reports field names only, never values)
-  const placeholders = [];
-  if (!fs.existsSync(PROFILE_FILE)) {
-    checks.push({ name: "config/profile.json", status: "warn", detail: "File missing (copy/create profile)" });
-  } else {
-    if (/YOUR FULL NAME/i.test(activeProfile.fullName || "")) placeholders.push("fullName");
-    if (/example\.com/i.test(activeProfile.email || "")) placeholders.push("email");
-    if (/your-handle/i.test(activeProfile?.links?.linkedin || "")) placeholders.push("links.linkedin");
-    const kws = activeProfile?.preferences?.searchKeywords || [];
-    if (!kws.length || kws.some((k) => /replace with/i.test(k))) placeholders.push("preferences.searchKeywords");
-    if (/^write a /i.test(activeProfile?.answers?.summary || "")) placeholders.push("answers.summary");
-    checks.push({
-      name: "config/profile.json",
-      status: placeholders.length ? "warn" : "ok",
-      detail: placeholders.length
-        ? `Placeholder field(s) still set: ${placeholders.join(", ")}`
-        : "Configured (no default placeholders detected)",
-    });
-  }
+  const missingProfile = missingApplicationFields(activeProfile);
+  const discoveryReady = (activeProfile.preferences?.searchKeywords || []).some(word => String(word).trim() && !/replace with/i.test(word));
+  const hasProfile = profile !== null || fs.existsSync(PROFILE_FILE);
+  checks.push({ name: "Application profile", status: missingProfile.length ? "warn" : "ok", detail: missingProfile.length ? "Complete My Profile: " + missingProfile.join(", ") : "Contact details set" });
+  checks.push({ name: "Search profile", status: discoveryReady ? "ok" : "warn", detail: discoveryReady ? "Search keywords set" : "Enter search keywords in My Profile" });
 
   // 3) Master CV file (optional for shift/local forms without CV upload)
   const cvPath = getMasterCvPath(activeProfile);
   checks.push({
     name: "Master CV PDF",
     status: cvPath ? "ok" : "warn",
-    detail: cvPath ? `Found (${path.basename(cvPath)})` : "Not found in cv/ (optional for non-CV forms; required for CV upload/email attach)",
+    detail: cvPath ? "Found" : "Add a master CV or generate a tailored PDF for applications requiring an attachment",
   });
 
   // 4) .env.local presence & non-secret boolean flags
@@ -112,13 +99,22 @@ export function runDoctor({ env = null, profile = null, aiPrefs = null } = {}) {
       : `${host} (local only)`,
   });
 
-  // 8) Playwright package installed
-  const hasPlaywright = fs.existsSync(path.join(ROOT_DIR, "node_modules", "playwright"));
-  checks.push({
-    name: "Playwright",
-    status: hasPlaywright ? "ok" : "warn",
-    detail: hasPlaywright ? "Installed" : "Not installed yet (run: npm install; optional if using tracker/Docker only)",
-  });
+  const require = createRequire(import.meta.url);
+  let bundledBrowser = "";
+  try { bundledBrowser = require("playwright").chromium.executablePath(); } catch {}
+  const browserCandidates = [bundledBrowser];
+  if (process.platform === "win32") {
+    for (const directory of [activeEnv.ProgramFiles, activeEnv["ProgramFiles(x86)"], activeEnv.LOCALAPPDATA].filter(Boolean)) {
+      browserCandidates.push(path.join(directory, "Google", "Chrome", "Application", "chrome.exe"));
+      browserCandidates.push(path.join(directory, "Microsoft", "Edge", "Application", "msedge.exe"));
+    }
+  } else if (process.platform === "darwin") {
+    browserCandidates.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge");
+  } else {
+    browserCandidates.push("/opt/google/chrome/chrome", "/opt/microsoft/msedge/msedge");
+  }
+  const browserReady = Boolean(bundledBrowser && browserCandidates.some(file => file && fs.existsSync(file)));
+  checks.push({ name: "Browser", status: browserReady ? "ok" : "warn", detail: browserReady ? "Browser binary found" : "Install dependencies and run npx playwright install chromium for autofill and PDF tools" });
 
   // 9) Calendar sync readiness (booleans only, never prints tokens)
   const gCalSet = Boolean(activeEnv.GOOGLE_CLIENT_ID && activeEnv.GOOGLE_CLIENT_SECRET && activeEnv.GOOGLE_REFRESH_TOKEN);
@@ -144,6 +140,10 @@ export function runDoctor({ env = null, profile = null, aiPrefs = null } = {}) {
 
   return {
     ok: !checks.some((c) => c.status === "fail"),
+    applicationReady: hasProfile && !missingProfile.length,
+    discoveryReady,
+    attachmentReady: Boolean(cvPath),
+    browserReady,
     checks,
   };
 }
@@ -155,6 +155,8 @@ if (process.argv[1] === __filename) {
   for (const c of report.checks) {
     console.log(`${icons[c.status] || "[INFO]"} ${c.name}: ${c.detail}`);
   }
-  console.log(`\nResult: ${report.ok ? "READY" : "NEEDS ATTENTION"}`);
+  console.log("\nServer preflight: " + (report.ok ? "READY" : "NEEDS ATTENTION"));
+  console.log("Application profile: " + (report.applicationReady ? "READY FOR REVIEW" : "SETUP REQUIRED"));
+  console.log("Master CV: " + (report.attachmentReady ? "AVAILABLE" : "UNSET"));
   process.exit(report.ok ? 0 : 1);
 }

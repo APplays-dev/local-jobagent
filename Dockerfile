@@ -10,12 +10,11 @@ ENV NODE_ENV=production \
     JOB_COPILOT_PORT=4456 \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
-COPY package.json ./
-RUN npm install --omit=dev --no-audit --no-fund
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
 
 COPY scripts ./scripts
 COPY config ./config
-COPY cv ./cv
 
 RUN mkdir -p local_storage_records/tailored_cvs
 EXPOSE 4456

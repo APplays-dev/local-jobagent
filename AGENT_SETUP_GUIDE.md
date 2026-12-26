@@ -56,7 +56,7 @@ and pauses cleanly at any CAPTCHA, login wall, or unknown required field.
 ### D. Customize Outcome Tracking or Gmail Sync
 ```text
 Read AGENTS.md. Update scripts/gmail-sync.mjs and scripts/server.mjs to:
-- [e.g. connect to Outlook/Yahoo IMAP instead of Gmail]
+- [e.g. connect to a compatible password-based IMAP provider]
 - [e.g. add a new status "Withdrawn" or "Final Round"]
 - [e.g. flag "Awaiting Response" roles older than 7 days for follow-up]
 Keep the desktop table and mobile card layout responsive and verify with node --check.
@@ -69,6 +69,10 @@ In a NEW folder outside this repo called my-portfolio, build a fast, static,
 light-editorial personal portfolio website (NO chatbot, NO backend, NO 3D scene)
 tailored to my profession using my real details, then verify desktop and mobile.
 ```
+
+## Before starting an application
+
+Ask for confirmed work history, education, target roles and cities, current and expected CTC where relevant, work authorisation, notice period, and the approved CV path. Save these details to the ignored local profile and leave unknown answers empty. In India, enable the India-only setting and verify eligibility on the original posting. Let the applicant review and submit in the portal. Read README.md for the connector status and setup commands.
 
 ## Safety Checklist When Working With an Agent
 - Never paste your Gmail App Password or API keys directly into chat — type them into `.env.local` yourself.

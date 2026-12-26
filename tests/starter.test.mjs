@@ -603,6 +603,27 @@ test("calendar sync supports Google Calendar REST, CalDAV, exact interviewAt, an
   assert.match(cdCalls[0].ct, /text\/calendar/);
   assert.equal(cdCalls[1].method, "DELETE");
 
+  // Preview paths test collection access without creating calendar events.
+  const previewMethods = [];
+  await syncGoogleCalendar([interviewJob], {
+    env: { GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "s", GOOGLE_REFRESH_TOKEN: "r" },
+    dryRun: true,
+    fetchImpl: async (url, options = {}) => {
+      if (url.includes("oauth2.googleapis.com")) return { ok: true, json: async () => ({ access_token: "fixture" }) };
+      previewMethods.push(options.method || "GET");
+      return { ok: true, status: 200 };
+    },
+  });
+  await syncCalDav([jobCd], {
+    env: { CALDAV_URL: "https://fixture.invalid/dav/", CALDAV_USER: "u", CALDAV_PASS: "p" },
+    dryRun: true,
+    fetchImpl: async (_, options = {}) => {
+      previewMethods.push(options.method);
+      return { ok: true, status: 207 };
+    },
+  });
+  assert.deepEqual(previewMethods, ["GET", "PROPFIND"]);
+
   // Feed token verification (timing-safe)
   const envTok = { CALENDAR_FEED_TOKEN: "0123456789abcdef0123456789abcdef" };
   assert.equal(verifyCalendarFeedToken("0123456789abcdef0123456789abcdef", envTok), true);

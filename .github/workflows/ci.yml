@@ -9,6 +9,8 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       matrix:
         node-version: [20, 22]
@@ -17,6 +19,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Check release privacy
+        run: npm run check:release
       - name: Syntax check scripts
         run: |
           for f in scripts/*.mjs tests/*.mjs; do
@@ -24,3 +30,9 @@ jobs:
           done
       - name: Run unit tests
         run: npm test
+      - name: Install Chromium
+        if: matrix.node-version == 22
+        run: npx playwright install --with-deps chromium
+      - name: Smoke test local workflows
+        if: matrix.node-version == 22
+        run: npm run test:smoke

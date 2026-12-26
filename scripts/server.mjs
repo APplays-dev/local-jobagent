@@ -17,7 +17,7 @@ import {
   loadTracker,
   saveTracker,
   loadSentLog,
-  appendSentLog,
+  missingApplicationFields,
   getMasterCvPath,
   buildCalendarEventsIcs,
   classifyHiringSource,
@@ -191,9 +191,7 @@ function renderAppHtml() {
 const APPLIED = ['Awaiting Response','Interview','Assessment','Offer','Interview Lost','Not Selected','Closed / On Hold','Email Bounced'];
 const IMAP_PRESETS = {
   gmail: { label:'Gmail (Google)', host:'imap.gmail.com', port:993, smtpHost:'smtp.gmail.com', smtpPort:465, note:'Enable 2-Step Verification and create a 16-char Google App Password.' },
-  outlook: { label:'Outlook / Hotmail', host:'outlook.office365.com', port:993, smtpHost:'smtp-mail.outlook.com', smtpPort:587, note:'Use an App Password if 2FA is enabled. OAuth2 may be required on work accounts.' },
   yahoo: { label:'Yahoo Mail', host:'imap.mail.yahoo.com', port:993, smtpHost:'smtp.mail.yahoo.com', smtpPort:465, note:'Generate an App Password under Yahoo Account Security.' },
-  icloud: { label:'iCloud Mail', host:'imap.mail.me.com', port:993, smtpHost:'smtp.mail.me.com', smtpPort:587, note:'Create an app-specific password at account.apple.com.' },
   fastmail: { label:'Fastmail', host:'imap.fastmail.com', port:993, smtpHost:'smtp.fastmail.com', smtpPort:465, note:'Create an App Password with IMAP/SMTP access in Fastmail Settings.' }
 };
 let state = { jobs: [], profile: {}, config: {}, tab: 'applied', statusFilter: '', q: '', sort: 'newest', qSearch: '', qPortal: '', imapPreset: 'gmail', editingProfile: false, editingAi: false, expanded: {} };
@@ -401,6 +399,9 @@ function renderProfile() {
       ['Phone', p.phone || 'Not set'],
       ['Location', [p.city, p.postcode, p.country].filter(Boolean).join(', ') || 'Not set'],
       ['Search Location', pref.searchLocation || 'Not set'],
+      ['Current CTC', pref.currentCtc || 'Not set'],
+      ['Expected CTC', pref.expectedCtc || 'Not set'],
+      ['Discovery region', pref.indiaOnly ? 'India and worldwide roles' : 'All configured regions'],
       ['Salary / Pay & Notice', [pref.salaryExpectation, pref.noticePeriod].filter(Boolean).join(' · ') || 'Not set'],
       ['Licences / Certifications', pref.certifications || 'Not set', true],
       ['Shift / Availability', pref.availability || 'Not set', true],
@@ -431,7 +432,7 @@ function renderProfile() {
     '<form id="prof-form" class="form-grid">' +
       '<div class="field"><label>Full Name</label><input name="fullName" value="' + esc(p.fullName||'') + '"/></div>' +
       '<div class="field"><label>Email</label><input name="email" type="email" value="' + esc(p.email||'') + '"/></div>' +
-      '<div class="field"><label>Phone</label><input name="phone" value="' + esc(p.phone||'') + '"/></div>' +
+      '<div class="field"><label>Phone</label><input name="phone" type="tel" placeholder="Include country code, e.g. +91 for India" value="' + esc(p.phone||'') + '"/></div>' +
       '<div class="field"><label>City</label><input name="city" value="' + esc(p.city||'') + '"/></div>' +
       '<div class="field"><label>Postal / ZIP Code</label><input name="postcode" value="' + esc(p.postcode||'') + '"/></div>' +
       '<div class="field"><label>Country</label><input name="country" value="' + esc(p.country||'') + '"/></div>' +
@@ -441,14 +442,21 @@ function renderProfile() {
       '<div class="field"><label>Master CV File Path</label><input name="cvMasterFile" placeholder="cv/Your_Name_CV.pdf" value="' + esc(cv.masterFile||'') + '"/></div>' +
       '<div class="field"><label>Upload Filename</label><input name="cvUploadFilename" placeholder="Your_Name_CV.pdf" value="' + esc(cv.uploadFilename||'') + '"/></div>' +
       '<div class="field"><label>Search Location</label><input name="searchLocation" value="' + esc(pref.searchLocation||'') + '"/></div>' +
-      '<div class="field"><label>Salary / Hourly Pay Expectation</label><input name="salaryExpectation" placeholder="e.g. £14/hr or £38,000" value="' + esc(pref.salaryExpectation||'') + '"/></div>' +
+      '<div class="field"><label>Salary / Hourly Pay Expectation</label><input name="salaryExpectation" placeholder="Include currency and pay period" value="' + esc(pref.salaryExpectation||'') + '"/></div>' +
+      '<div class="field"><label>Current CTC (optional)</label><input name="currentCtc" placeholder="e.g. INR 12 LPA" value="' + esc(pref.currentCtc||'') + '"/></div>' +
+      '<div class="field"><label>Expected CTC (optional)</label><input name="expectedCtc" placeholder="e.g. INR 18 LPA" value="' + esc(pref.expectedCtc||'') + '"/></div>' +
+      '<div class="field"><label><input type="checkbox" name="indiaOnly" value="true" ' + (pref.indiaOnly ? 'checked' : '') + '> India-only discovery (includes worldwide roles)</label></div>' +
       '<div class="field"><label>Notice Period / Start Date</label><input name="noticePeriod" placeholder="e.g. Immediate / 2 weeks" value="' + esc(pref.noticePeriod||'') + '"/></div>' +
       '<div class="field" style="grid-column:1/-1"><label>Licences / Certifications (optional — CSCS, Forklift, Driving, DBS, Food Hygiene, SIA, First Aid)</label><input name="certifications" value="' + esc(pref.certifications||'') + '"/></div>' +
       '<div class="field" style="grid-column:1/-1"><label>Shift / Availability (optional — days, nights, weekends, part-time, flexible)</label><input name="availability" value="' + esc(pref.availability||'') + '"/></div>' +
-      '<div class="field" style="grid-column:1/-1"><label>Right to Work / Visa Note</label><input name="workAuthorizationNote" placeholder="e.g. Full right to work in the UK" value="' + esc(pref.workAuthorizationNote||'') + '"/></div>' +
+      '<div class="field" style="grid-column:1/-1"><label>Right to Work / Visa Note</label><input name="workAuthorizationNote" placeholder="Your confirmed work authorisation for the target country" value="' + esc(pref.workAuthorizationNote||'') + '"/></div>' +
       '<div class="field" style="grid-column:1/-1"><label>Search Keywords (comma-separated, any field/role)</label><input name="searchKeywords" value="' + esc((pref.searchKeywords||[]).join(', ')) + '"/></div>' +
       '<div class="field" style="grid-column:1/-1"><label>Exclude Keywords (comma-separated)</label><input name="excludeKeywords" value="' + esc((pref.excludeKeywords||[]).join(', ')) + '"/></div>' +
       '<div class="field" style="grid-column:1/-1"><label>Custom RSS / Atom Feeds (optional, comma-separated URLs — e.g. Google Alerts RSS for local jobs)</label><input name="rssFeeds" placeholder="https://www.google.com/alerts/feeds/..." value="' + esc((pref.rssFeeds||[]).join(', ')) + '"/></div>' +
+      '<div class="field"><label>Degree / Qualification</label><input name="degree" value="' + esc(pref.education?.degree||'') + '"/></div>' +
+      '<div class="field"><label>School / University</label><input name="university" value="' + esc(pref.education?.university||'') + '"/></div>' +
+      '<div class="field"><label>Graduation Year</label><input name="graduationYear" value="' + esc(pref.education?.graduationYear||'') + '"/></div>' +
+      '<div class="field" style="grid-column:1/-1"><label>Employment history (optional JSON array for tailored CVs)</label><textarea name="experience" rows="4" placeholder="Include role, company, dates, location and bullets in each entry.">' + esc(JSON.stringify(p.experience || [], null, 2)) + '</textarea></div>' +
       '<div class="field" style="grid-column:1/-1"><label>Personal Summary (used on open-ended text fields)</label><textarea rows="3" name="summary">' + esc(ans.summary||'') + '</textarea></div>' +
       '<div class="field" style="grid-column:1/-1"><label>Motivation Template (supports {company} and {role})</label><textarea rows="2" name="motivation">' + esc(ans.motivation||'') + '</textarea></div>' +
       '<div class="field" style="grid-column:1/-1"><label>Recent Project / Achievement</label><textarea rows="3" name="recentProjectOrAchievement">' + esc(ans.recentProjectOrAchievement||'') + '</textarea></div>' +
@@ -460,7 +468,9 @@ function renderProfile() {
   el.querySelector('#prof-form').onsubmit = async e => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target).entries());
-    await post('/api/profile', fd);
+    fd.indiaOnly = fd.indiaOnly === 'true';
+    const result = await post('/api/profile', fd);
+    if (!result.ok) { alert(result.error || 'Could not save profile.'); return; }
     state.editingProfile = false;
     alert('Profile saved to config/profile.json');
     load();
@@ -490,6 +500,7 @@ function openTailorModal(job, draft, isFollowUp = false) {
     '<div class="form-grid" style="margin-top:10px">' +
       '<div class="field"><label>Recipient Email (optional direct apply)</label><input id="m-to" type="email" value="' + esc(job.contactEmail || '') + '" placeholder="hiring@company.com"/></div>' +
       '<div class="field"><label>Email Subject</label><input id="m-subj" value="' + esc((isFollowUp ? 'Following up: ' : 'Application: ') + job.title) + '"/></div>' +
+      (isFollowUp ? '' : '<div class="field"><label>CV to attach</label><select id="m-attachment"><option value="master">Original master CV</option><option value="tailored">Generated tailored PDF</option></select></div>') +
     '</div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">' +
       '<button class="btn" id="m-copy">Copy Draft</button>' +
@@ -537,16 +548,22 @@ function openTailorModal(job, draft, isFollowUp = false) {
       }
     };
   }
-  card.querySelector('#m-send').onclick = async () => {
+  const sendButton = card.querySelector('#m-send');
+  sendButton.onclick = async () => {
     const to = card.querySelector('#m-to').value.trim();
     const subject = card.querySelector('#m-subj').value.trim();
     const body = card.querySelector('#m-body').value.trim();
-    if (!to) { alert('Enter a recipient email address first.'); return; }
-    if (!confirm('Send this email to ' + to + '?\\n\\nReminder: verify recipient, Agency vs Direct wording, and factual accuracy before sending. You are solely responsible for submitted content.')) return;
-    card.querySelector('#m-send').textContent = 'Sending...';
-    const r = await post('/api/email-apply', { jobId: job.id, to, subject, body, attachCv: !isFollowUp });
-    if (r.ok) { alert('Sent to ' + to + '!'); closeModal(); load(); }
-    else { alert(r.error || 'Could not send email.'); card.querySelector('#m-send').textContent = 'Send via SMTP'; }
+    if (!to || !subject || !body) { alert('Enter a recipient, subject and message first.'); return; }
+    const request = { jobId: job.id, to, subject, body, attachCv: !isFollowUp, attachment: card.querySelector('#m-attachment')?.value || 'master' };
+    sendButton.disabled = true;
+    try {
+      const preview = await post('/api/email-apply', { ...request, dryRun: true });
+      if (!preview.ok) { alert(preview.error || 'Could not prepare email.'); return; }
+      if (!confirm(['Send to ' + preview.to + '?', 'Subject: ' + preview.subject, 'Attachment: ' + (preview.attachedCv || 'None'), '', 'Review the draft before confirming.'].join(String.fromCharCode(10)))) return;
+      const result = await post('/api/email-apply', { ...request, confirmed: true, reviewedAttachment: preview.attachedCv });
+      if (result.ok) { alert('Sent to ' + to + '!'); closeModal(); load(); }
+      else alert(result.error || 'Could not send email.');
+    } finally { sendButton.disabled = false; }
   };
 }
 function renderInsights() {
@@ -897,7 +914,18 @@ document.addEventListener('click', async e => {
   const mk = e.target.closest('[data-mark]'); if (mk) { await post('/api/status', { id: mk.dataset.mark, status: 'Awaiting Response' }); load(); return; }
   const tl = e.target.closest('[data-tailor]'); if (tl) { const job = state.jobs.find(j => j.id === tl.dataset.tailor); if (!job) return; tl.textContent = 'Drafting...'; const d = await post('/api/tailor', { id: job.id }); tl.textContent = 'Cover Letter & Email'; if (d.ok) openTailorModal(job, d, false); else alert(d.error || 'Could not draft'); return; }
   const fu = e.target.closest('[data-followup]'); if (fu) { const job = state.jobs.find(j => j.id === fu.dataset.followup); if (!job) return; const d = await post('/api/followup-draft', { id: job.id }); if (d.ok) openTailorModal(job, d, true); return; }
-  const fl = e.target.closest('[data-fill]'); if (fl) { fl.textContent = 'Opening...'; const r = await post('/api/autofill', { id: fl.dataset.fill }); alert(r.ok ? (r.submitted ? 'Submitted!' : (r.blockedReason || 'Pre-filled in Chrome')) : (r.error || 'Error')); load(); return; }
+  const fl = e.target.closest('[data-fill]');
+  if (fl) {
+    const job = state.jobs.find(j => j.id === fl.dataset.fill);
+    if (!job || !confirm('Open this application and fill known profile fields? Review the form and attach your CV in Chrome.')) return;
+    fl.disabled = true;
+    try {
+      const result = await post('/api/autofill', { id: job.id });
+      if (!result.ok) { alert(result.error || 'Could not open the form.'); return; }
+      alert(result.blockedReason || ['Review and submit in Chrome.', 'Filled: ' + (result.filledFields.join(', ') || 'None'), 'Required fields to check: ' + (result.requiredFields.join(', ') || 'None detected')].join(String.fromCharCode(10)));
+    } finally { fl.disabled = false; }
+    return;
+  }
 });
 document.addEventListener('change', async e => {
   if (e.target.dataset && e.target.dataset.st) {
@@ -913,16 +941,37 @@ load();
 
 async function readJson(req) {
   let raw = "";
-  for await (const c of req) raw += c;
-  return raw ? JSON.parse(raw) : {};
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > 1024 * 1024) throw new SyntaxError("Request too large");
+  }
+  const payload = raw ? JSON.parse(raw) : {};
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new SyntaxError("Expected a JSON object");
+  return payload;
 }
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
+async function handleRequest(req, res) {
+  const authority = new URL("http://" + (req.headers.host || "localhost"));
+  const host = authority.hostname;
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(host);
+  const privateLan = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host) && /^\d+\.\d+\.\d+\.\d+$/.test(host);
+  const url = new URL(req.url, authority);
   const send = (code, data) => {
     res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify(data));
   };
+
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  if (!loopback && !(HOST === "0.0.0.0" && privateLan) && host !== HOST) return send(403, { ok: false, error: "Use the local dashboard address." });
+  if (req.method === "POST" && url.pathname !== "/api/add-job") {
+    if ((req.headers.origin && req.headers.origin !== authority.origin) || req.headers["sec-fetch-site"] === "cross-site") {
+      return send(403, { ok: false, error: "Use the local dashboard to make changes." });
+    }
+    if (!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] || "")) {
+      return send(415, { ok: false, error: "Use a JSON request." });
+    }
+  }
 
   if (req.method === "GET" && url.pathname === "/favicon.ico") {
     res.writeHead(204);
@@ -1098,7 +1147,10 @@ const server = http.createServer(async (req, res) => {
       const jobs = loadTracker();
       const job = jobs.find((j) => j.id === b.id);
       if (!job) return send(404, { ok: false, error: "Job not found" });
-      const resPdf = await generateTailoredCvPdf(job);
+      const profile = loadProfile();
+      const missing = missingApplicationFields(profile);
+      if (missing.length) return send(400, { ok: false, error: "Complete your application profile: " + missing.join(", ") });
+      const resPdf = await generateTailoredCvPdf(job, profile);
       job.tailoredPdfFile = resPdf.fileName;
       job.matchScore = resPdf.match.score;
       job.matchedKeywords = resPdf.match.matched;
@@ -1128,7 +1180,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "POST" && url.pathname === "/api/email-apply") {
     try {
       const b = await readJson(req);
-      return send(200, await sendEmailApplication({ jobId: b.jobId, to: b.to, subject: b.subject, body: b.body, attachCv: b.attachCv !== false, dryRun: Boolean(b.dryRun) }));
+      return send(200, await sendEmailApplication({ jobId: b.jobId, to: b.to, subject: b.subject, body: b.body, attachCv: b.attachCv !== false, attachment: b.attachment, dryRun: b.dryRun === true, confirmed: b.confirmed === true, reviewedAttachment: b.reviewedAttachment }));
     } catch (err) {
       return send(400, { ok: false, error: err?.message || "Could not send email" });
     }
@@ -1195,14 +1247,25 @@ const server = http.createServer(async (req, res) => {
     const b = await readJson(req);
     const cur = loadProfile();
     const parts = String(b.fullName || "").trim().split(/\s+/);
-    cur.fullName = b.fullName || cur.fullName;
-    cur.firstName = parts[0] || cur.firstName;
-    cur.lastName = parts.slice(1).join(" ") || cur.lastName;
+    if (typeof b.fullName === "string") {
+      cur.fullName = b.fullName.trim();
+      cur.firstName = parts[0] || "";
+      cur.lastName = parts.slice(1).join(" ");
+    }
     cur.email = b.email ?? cur.email;
     cur.phone = b.phone ?? cur.phone;
     cur.city = b.city ?? cur.city;
     cur.postcode = b.postcode ?? cur.postcode;
     cur.country = b.country ?? cur.country;
+    if (b.city !== undefined || b.country !== undefined) cur.location = [cur.city, cur.country].filter(Boolean).join(", ");
+    if (typeof b.experience === "string") {
+      let experience;
+      try { experience = JSON.parse(b.experience.trim() || "[]"); } catch { return send(400, { ok: false, error: "Employment history must be a JSON array." }); }
+      if (!Array.isArray(experience) || experience.some(item => !item || typeof item !== "object" || Array.isArray(item) || (item.bullets !== undefined && (!Array.isArray(item.bullets) || item.bullets.some(bullet => typeof bullet !== "string"))))) {
+        return send(400, { ok: false, error: "Each employment entry needs an object with optional role, company, dates, location, and a list of bullet points." });
+      }
+      cur.experience = experience;
+    }
     cur.links = {
       ...(cur.links || {}),
       linkedin: b.linkedin ?? cur.links?.linkedin,
@@ -1218,13 +1281,22 @@ const server = http.createServer(async (req, res) => {
       ...(cur.preferences || {}),
       searchLocation: b.searchLocation ?? cur.preferences?.searchLocation,
       salaryExpectation: b.salaryExpectation ?? cur.preferences?.salaryExpectation,
+      currentCtc: b.currentCtc ?? cur.preferences?.currentCtc,
+      expectedCtc: b.expectedCtc ?? cur.preferences?.expectedCtc,
+      indiaOnly: typeof b.indiaOnly === "boolean" ? b.indiaOnly : cur.preferences?.indiaOnly ?? false,
+      education: {
+        ...(cur.preferences?.education || {}),
+        degree: b.degree ?? cur.preferences?.education?.degree,
+        university: b.university ?? cur.preferences?.education?.university,
+        graduationYear: b.graduationYear ?? cur.preferences?.education?.graduationYear,
+      },
       noticePeriod: b.noticePeriod ?? cur.preferences?.noticePeriod,
       certifications: b.certifications ?? cur.preferences?.certifications,
       availability: b.availability ?? cur.preferences?.availability,
       workAuthorizationNote: b.workAuthorizationNote ?? cur.preferences?.workAuthorizationNote,
-      searchKeywords: String(b.searchKeywords || "").split(",").map((x) => x.trim()).filter(Boolean),
-      excludeKeywords: String(b.excludeKeywords || "").split(",").map((x) => x.trim()).filter(Boolean),
-      rssFeeds: String(b.rssFeeds || "").split(",").map((x) => x.trim()).filter((x) => /^https?:\/\//i.test(x)),
+      searchKeywords: b.searchKeywords === undefined ? cur.preferences?.searchKeywords : String(b.searchKeywords).split(",").map((x) => x.trim()).filter(Boolean),
+      excludeKeywords: b.excludeKeywords === undefined ? cur.preferences?.excludeKeywords : String(b.excludeKeywords).split(",").map((x) => x.trim()).filter(Boolean),
+      rssFeeds: b.rssFeeds === undefined ? cur.preferences?.rssFeeds : String(b.rssFeeds).split(",").map((x) => x.trim()).filter((x) => /^https?:\/\//i.test(x)),
     };
     cur.answers = {
       ...(cur.answers || {}),
@@ -1250,21 +1322,24 @@ const server = http.createServer(async (req, res) => {
       const jobs = loadTracker();
       const job = jobs.find((j) => j.id === b.id);
       if (!job) return send(404, { ok: false, error: "Job not found" });
-      const resFill = await autofillJobInBrowser(job, { attemptSubmit: true });
-      if (resFill.submitted) {
-        job.status = "Awaiting Response";
-        job.appliedAt = new Date().toISOString();
-        job.appliedVia = `Browser Auto-Apply (${job.portal || "Portal"})`;
-        saveTracker(jobs);
-        appendSentLog({ jobId: job.id, company: job.company, title: job.title, method: "portal", to: resFill.url, result: "accepted" });
-      }
-      return send(200, resFill);
+      const missing = missingApplicationFields(loadProfile());
+      if (missing.length) return send(400, { ok: false, error: "Complete your application profile: " + missing.join(", ") });
+      if (!/^https?:\/\//i.test(job.applyUrl || "")) return send(400, { ok: false, error: "Provide an HTTP or HTTPS application URL." });
+      return send(200, await autofillJobInBrowser(job));
     } catch (err) {
       return send(500, { ok: false, error: err?.message || "Playwright autofill failed" });
     }
   }
   res.writeHead(404);
   res.end("Not found");
+}
+
+const server = http.createServer((req, res) => {
+  handleRequest(req, res).catch(error => {
+    if (res.headersSent) { res.end(); return; }
+    res.writeHead(error instanceof SyntaxError ? 400 : 500, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ ok: false, error: error instanceof SyntaxError ? "Invalid JSON or URL." : "Could not complete the request." }));
+  });
 });
 
 server.listen(PORT, HOST, () => {

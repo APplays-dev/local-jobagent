@@ -11,6 +11,22 @@ const __filename = fileURLToPath(import.meta.url);
 const UA = "Mozilla/5.0 (compatible; LocalJobAgent/1.3; +https://github.com/sdhbyf2/local-jobagent)";
 
 const UK_LOC_RE = /\b(?:uk|united kingdom|england|scotland|wales|northern ireland|britain|gb|london|birmingham|manchester|leeds|glasgow|liverpool|bristol|sheffield|edinburgh|cardiff|belfast|nottingham|newcastle|leicester|coventry|bradford|southampton|portsmouth|brighton|reading|oxford|cambridge|york|derby|luton|milton keynes|northampton|norwich|plymouth|swansea|aberdeen|dundee|stoke|wolverhampton|sunderland)\b/i;
+const INDIA_LOCATION = /\b(?:india|bengaluru|bangalore|hyderabad|mumbai|pune|chennai|kolkata|delhi|ncr|noida|gurugram|gurgaon|ahmedabad|jaipur|kochi|cochin|thiruvananthapuram|coimbatore|chandigarh|indore|lucknow|mysuru|mysore|vadodara|surat|nagpur|visakhapatnam|vizag|karnataka|telangana|maharashtra|tamil nadu|kerala|gujarat|rajasthan|uttar pradesh|west bengal|madhya pradesh|andhra pradesh|odisha|bihar|punjab|haryana|goa)\b/i;
+const WORLDWIDE_LOCATION = /^(?:remote[\s,():-]*)?(?:worldwide|global|anywhere)(?:[\s,():-]*remote)?$/i;
+const INDIA_EXCLUSION = /\b(?:except|excluding|outside|excludes?)\s+india\b|\bindia\s+excluded\b/i;
+
+export function isIndiaEligible(location = "", restrictions = []) {
+  const combined = [location, ...restrictions].join(" ").trim();
+  if (INDIA_EXCLUSION.test(combined)) return false;
+  const locations = restrictions.length ? restrictions : String(location).split(/\s*;\s*|\s*\|\s*/);
+  return locations.some(value => INDIA_LOCATION.test(value) || WORLDWIDE_LOCATION.test(String(value).trim()));
+}
+
+function vacancyKey(job) {
+  const place = String(job.location || "").toLowerCase().replace(/\b(?:bangalore|bengaluru)\b/g, "bengaluru");
+  return [job.company, job.title, place].map(normalizeCompany).join("::");
+}
+
 const CARE_NHS_RE = /\b(?:care|carer|healthcare|health|nurse|nursing|support worker|porter|cleaner|cleaning|catering|kitchen|chef|cook|maintenance|electrician|plumber|admin|reception|hospital|nhs|domestic|driver|assistant|technician)\b/i;
 
 function matchesFilters(item, keywords, excludes) {
@@ -155,18 +171,19 @@ export function parseRssOrAtom(xml = "", portalLabel = "RSS Feed", fallbackLocat
   return out;
 }
 
-export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetchText, env = process.env } = {}) {
+export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetchText, env = process.env, profile = loadProfile() } = {}) {
   loadEnvLocal();
-  const profile = loadProfile();
   const keywords = (profile?.preferences?.searchKeywords || []).filter((k) => k && !/replace with/i.test(k));
   const excludes = (profile?.preferences?.excludeKeywords || []).filter(Boolean);
   const atsBoards = Array.isArray(profile?.preferences?.atsBoards) ? profile.preferences.atsBoards : [];
   const profileRss = Array.isArray(profile?.preferences?.rssFeeds) ? profile.preferences.rssFeeds : [];
   const envRss = String(env.CUSTOM_RSS_FEEDS || "").split(",").map((x) => x.trim()).filter((x) => /^https?:\/\//i.test(x));
   const rssFeeds = [...new Set([...profileRss, ...envRss])];
-  const location = profile?.preferences?.searchLocation || "United Kingdom";
+  const location = String(profile?.preferences?.searchLocation || "").trim();
+  const indiaOnly = profile?.preferences?.indiaOnly === true;
   const ukCity = extractUkCity(location);
-  const ukEnabled = isUkSearch(location, env);
+  const ukEnabled = !indiaOnly && (Boolean(location) || String(env.ENABLE_UK_FEEDS).toLowerCase() === "true") && isUkSearch(location, env);
+  const fallbackLocation = indiaOnly ? "" : location;
   const maxPerRun = Math.max(5, Number(env.JOB_MAX_PER_RUN || 25));
 
   if (!keywords.length) {
@@ -185,7 +202,8 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
 
   // 1) Adzuna Official Free-Tier API (Global — covers blue-collar, trades, driving, warehouse, retail, hospitality, care, white-collar)
   if (env.ADZUNA_APP_ID && env.ADZUNA_APP_KEY) {
-    const country = String(env.ADZUNA_COUNTRY || "gb").toLowerCase();
+    const country = String(env.ADZUNA_COUNTRY || (indiaOnly ? "in" : "gb")).trim().toLowerCase();
+    const where = country === "in" ? location.replace(/(?:,\s*)?\bIndia\s*$/i, "").trim() : country === "gb" ? ukCity || location : location;
     for (const kw of keywords.slice(0, 3)) {
       try {
         const q = new URLSearchParams({
@@ -193,13 +211,13 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
           app_key: env.ADZUNA_APP_KEY,
           results_per_page: "20",
           what: kw,
-          ...(ukCity || location ? { where: ukCity || location } : {}),
+          ...(where ? { where } : {}),
         });
         const data = await fetchImpl(`https://api.adzuna.com/v1/api/jobs/${encodeURIComponent(country)}/search/1?${q}`);
         const items = (data?.results || []).map((j) => ({
           company: j.company?.display_name || "Employer",
           title: j.title || "Untitled",
-          location: j.location?.display_name || location,
+          location: j.location?.display_name || (country === "in" ? "India" : fallbackLocation),
           salary: (j.salary_min || j.salary_max) ? [j.salary_min, j.salary_max].filter(Boolean).map((n) => Math.round(n)).join(" - ") : "",
           portal: "Adzuna",
           applyUrl: j.redirect_url || "",
@@ -273,7 +291,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
     const hostLabel = (() => { try { return new URL(feedUrl).hostname.replace(/^www\./, ""); } catch { return "RSS Feed"; } })();
     try {
       const xml = await fetchTextImpl(feedUrl);
-      const items = parseRssOrAtom(xml, hostLabel, location);
+      const items = parseRssOrAtom(xml, hostLabel, fallbackLocation);
       pushBucket(`RSS (${hostLabel})`, items);
     } catch (err) {
       sourceStatus.push({ source: `RSS (${hostLabel})`, error: err.message });
@@ -305,7 +323,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
     const items = (data?.data || []).map((j) => ({
       company: j.company_name || "Unknown",
       title: j.title || "Untitled",
-      location: j.location || location,
+      location: j.location || fallbackLocation,
       portal: "Arbeitnow",
       applyUrl: j.url || "",
       postedAt: j.created_at ? new Date(j.created_at * 1000).toISOString() : new Date().toISOString(),
@@ -323,6 +341,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
       company: j.companyName || "Unknown",
       title: j.title || "Untitled",
       location: Array.isArray(j.locationRestrictions) && j.locationRestrictions.length ? j.locationRestrictions.join(", ") : "Remote",
+      locationRestrictions: Array.isArray(j.locationRestrictions) ? j.locationRestrictions : [],
       portal: "Himalayas",
       applyUrl: j.applicationLink || j.guid || "",
       postedAt: j.pubDate ? new Date(j.pubDate * 1000).toISOString() : new Date().toISOString(),
@@ -345,7 +364,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
         const items = (d?.jobs || []).map((j) => ({
           company: name,
           title: j.title || "Untitled",
-          location: j.location?.name || location,
+          location: j.location?.name || fallbackLocation,
           portal: "Greenhouse",
           applyUrl: j.absolute_url || "",
           postedAt: j.updated_at ? new Date(j.updated_at).toISOString() : new Date().toISOString(),
@@ -357,7 +376,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
         const items = (d?.jobs || []).map((j) => ({
           company: name,
           title: j.title || "Untitled",
-          location: j.location || location,
+          location: j.location || fallbackLocation,
           portal: "Ashby",
           applyUrl: j.jobUrl || "",
           postedAt: j.publishedAt ? new Date(j.publishedAt).toISOString() : new Date().toISOString(),
@@ -369,7 +388,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
         const items = (Array.isArray(d) ? d : []).map((j) => ({
           company: name,
           title: j.text || "Untitled",
-          location: j.categories?.location || location,
+          location: j.categories?.location || fallbackLocation,
           portal: "Lever",
           applyUrl: j.hostedUrl || j.applyUrl || "",
           postedAt: j.createdAt ? new Date(j.createdAt).toISOString() : new Date().toISOString(),
@@ -392,15 +411,18 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
   }
 
   const existing = loadTracker();
-  const seenKeys = new Set(existing.map((j) => `${normalizeCompany(j.company)}::${normalizeCompany(j.title)}`));
+  const seenKeys = new Set(existing.map(vacancyKey));
+  const seenUrls = new Set(existing.map(job => job.applyUrl).filter(Boolean));
   const added = [];
 
   for (const item of interleaved) {
     if (added.length >= maxPerRun) break;
-    if (!item.applyUrl || !matchesFilters(item, keywords, excludes)) continue;
-    const key = `${normalizeCompany(item.company)}::${normalizeCompany(item.title)}`;
+    if (!item.applyUrl || seenUrls.has(item.applyUrl) || !matchesFilters(item, keywords, excludes)) continue;
+    if (indiaOnly && !isIndiaEligible(item.location, item.locationRestrictions)) continue;
+    const key = vacancyKey(item);
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
+    seenUrls.add(item.applyUrl);
 
     const match = scoreJobMatch(item, profile);
     const entry = {

@@ -42,39 +42,34 @@ function buildUploadPayload(cvPath, profile) {
   };
 }
 
-export async function autofillJobInBrowser(job, { attemptSubmit = false } = {}) {
+function fieldLabel(el) {
+  return Array.from(el.labels || [], label => label.innerText).join(" ").trim()
+    || el.getAttribute("aria-label") || el.placeholder || el.name || "Unlabelled field";
+}
+
+export async function autofillJobInBrowser(job, { attachment = "none" } = {}) {
   if (!job?.applyUrl) return { ok: false, error: "Job has no apply URL." };
   const profile = loadProfile();
-  const cvPath = getPreferredCvPath(job, profile);
+  const cvPath = getPreferredCvPath(job, profile, attachment);
+  if (attachment !== "none" && !cvPath) throw new Error("Selected CV is unavailable.");
   const { chromium } = await import("playwright");
   const ctx = await openContext(chromium);
-  let page = await ctx.newPage();
-  await page.goto(job.applyUrl, { waitUntil: "domcontentloaded", timeout: 25000 }).catch(() => {});
-  await page.waitForTimeout(2000);
+  const page = await ctx.newPage();
+  await page.goto(job.applyUrl, { waitUntil: "domcontentloaded", timeout: 25000 });
 
-  // Follow Apply / Easy Apply button if present
-  const applyBtn = page.locator(
-    'button[aria-label*="Easy Apply" i], a[aria-label*="Apply" i], button[aria-label*="Apply" i], button:has-text("Easy Apply"), button:has-text("Apply now"), a:has-text("Apply now"), a:has-text("Apply for this job")'
-  ).first();
-  if ((await applyBtn.count().catch(() => 0)) > 0 && (await applyBtn.isVisible().catch(() => false))) {
-    const popupP = ctx.waitForEvent("page", { timeout: 4500 }).catch(() => null);
-    await applyBtn.click({ timeout: 5000 }).catch(() => {});
-    const popup = await popupP;
-    if (popup) {
-      page = popup;
-      await page.waitForLoadState("domcontentloaded", { timeout: 15000 }).catch(() => {});
-    }
-    await page.waitForTimeout(2000);
-  }
-
-  // Never bypass CAPTCHAs or sign-in walls
+  // Stop before entering data when the site asks the user to sign in or verify.
   const gate = await page.evaluate(() => ({
     hasCaptcha: Boolean(document.querySelector('.g-recaptcha, .h-captcha, .cf-turnstile, iframe[src*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[src*="turnstile" i]')),
-    hasLogin: /\/login|\/checkpoint|\/signin/i.test(location.href),
-  })).catch(() => ({ hasCaptcha: false, hasLogin: false }));
+    hasLogin: /\/login|\/checkpoint|\/signin|\/sign-in/i.test(location.href) || Boolean(document.querySelector('input[type="password"]')),
+  }));
+  if (gate.hasCaptcha || gate.hasLogin) {
+    await page.bringToFront();
+    return { ok: true, url: page.url(), uploaded: false, filled: 0, filledFields: [], requiredFields: [], submitted: false,
+      blockedReason: gate.hasCaptcha ? "Complete the CAPTCHA in Chrome, then fill the form manually." : "Sign in in Chrome, then fill the form manually." };
+  }
 
   let uploaded = false;
-  let filled = 0;
+  const filledFields = [];
 
   // Upload CV when available (optional for quick retail/warehouse/trade forms without CV upload)
   if (cvPath) {
@@ -102,58 +97,32 @@ export async function autofillJobInBrowser(job, { attemptSubmit = false } = {}) 
     ['input[name*="city" i], input[id*="city" i], input[id*="town" i]', profile.city],
   ];
   for (const [sel, val] of fieldMap) {
-    if (!val || /YOUR_|your-handle|example\.com/i.test(String(val))) continue;
+    if (!val || /YOUR_|YOUR FULL NAME|your-handle|example\.com/i.test(String(val))) continue;
     const loc = page.locator(sel).first();
     if ((await loc.count().catch(() => 0)) > 0 && (await loc.isVisible().catch(() => false))) {
       const cur = await loc.inputValue().catch(() => "");
-      if (!cur.trim()) {
-        await loc.fill(String(val)).catch(() => {});
-        filled += 1;
+      if (!cur.trim() && await loc.isEditable().catch(() => false)) {
+        if (await loc.fill(String(val)).then(() => true).catch(() => false)) filledFields.push(await loc.evaluate(fieldLabel));
       }
     }
   }
 
-  // Fill open-ended textareas with user's own profile answers
-  const textareas = page.locator("textarea");
-  const tCount = await textareas.count().catch(() => 0);
+  // Fill recognised questions from verified profile answers.
+  const answerFields = page.locator('textarea, input[type="text"], input[type="number"], input:not([type])');
+  const tCount = await answerFields.count().catch(() => 0);
   for (let i = 0; i < tCount; i++) {
-    const ta = textareas.nth(i);
-    if (!(await ta.isVisible().catch(() => false))) continue;
+    const ta = answerFields.nth(i);
+    if (!(await ta.isVisible().catch(() => false)) || !(await ta.isEditable().catch(() => false))) continue;
     const cur = await ta.inputValue().catch(() => "");
     if (cur.trim()) continue;
-    const label = await ta.evaluate((el) => {
-      const lbl = el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.innerText : "";
-      return (lbl || el.getAttribute("aria-label") || el.placeholder || el.name || "").trim();
-    }).catch(() => "");
+    const label = await ta.evaluate(fieldLabel).catch(() => "");
     const ans = pickAnswerForQuestion(label, job, profile);
-    if (ans && !/^write a /i.test(ans)) {
-      await ta.fill(ans).catch(() => {});
-      filled += 1;
-    }
+    if (ans && !/^write a /i.test(ans) && await ta.fill(ans).then(() => true).catch(() => false)) filledFields.push(label);
   }
 
-  let submitted = false;
-  let blockedReason = gate.hasCaptcha
-    ? "CAPTCHA present — please complete manually in Chrome"
-    : gate.hasLogin
-      ? "Sign-in required — please log in inside Chrome"
-      : "Pre-filled in Chrome — review and submit";
-
-  if (attemptSubmit && !gate.hasCaptcha && !gate.hasLogin && uploaded && filled >= 2) {
-    const submitBtn = page.locator('button[type="submit"]:has-text("Submit"), button:has-text("Submit application"), button:has-text("Submit Application")').first();
-    if ((await submitBtn.count().catch(() => 0)) > 0 && (await submitBtn.isVisible().catch(() => false))) {
-      await submitBtn.click({ timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(3500);
-      const txt = await page.evaluate(() => document.body?.innerText || "").catch(() => "");
-      if (/\/applications\/thanks\b|\/confirmation\b/i.test(page.url()) || /thank(?:s|\s+you)\b.*application|application\s+(?:has\s+been\s+|was\s+)?(?:submitted|received)/i.test(txt)) {
-        submitted = true;
-        blockedReason = null;
-      } else {
-        blockedReason = "Submit clicked — verify confirmation in Chrome tab";
-      }
-    }
-  }
-
-  await page.bringToFront().catch(() => {});
-  return { ok: true, url: page.url(), uploaded, filled, submitted, blockedReason };
+  const requiredFields = await page.locator("input:required, select:required, textarea:required, [aria-required=true]").evaluateAll((fields) => fields
+    .filter(el => !el.disabled && el.getClientRects().length && (el.validity ? !el.validity.valid || (el.getAttribute("aria-required") === "true" && !el.value) : !el.value))
+    .map(el => Array.from(el.labels || [], label => label.innerText).join(" ").trim() || el.getAttribute("aria-label") || el.name || "Unlabelled required field"));
+  await page.bringToFront();
+  return { ok: true, url: page.url(), uploaded, filled: filledFields.length, filledFields, requiredFields: [...new Set(requiredFields)], submitted: false };
 }

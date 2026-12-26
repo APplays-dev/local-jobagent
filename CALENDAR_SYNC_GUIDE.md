@@ -6,7 +6,7 @@ Local JobAgent supports **3 zero-dependency ways** to keep your **Interviews, As
 
 ---
 
-## Option 1 — Google Calendar API (Real Two-Way Sync, Free)
+## Option 1 — Google Calendar API (Outbound JobAgent Event Sync)
 
 Creates, updates (when you reschedule `interviewAt`), and removes (when a role moves to `Not Selected` / `Closed / On Hold` / `Interview Lost`) events directly in Google Calendar.
 
@@ -55,8 +55,8 @@ Creates, updates (when you reschedule `interviewAt`), and removes (when a role m
    ```
 
 > **Lifecycle Notes (Google OAuth):**
-> - Access tokens auto-refresh every hour behind the scenes.
-> - Refresh tokens stay valid unless revoked, **unused for 6 months**, or you generate more than 100 tokens for the same Client ID/account.
+> - Each sync uses the refresh token to obtain an access token. JobAgent creates, updates, and removes its own calendar events. Calendar changes do not flow back into the tracker.
+> - Refresh-token lifetime depends on the OAuth app configuration. External apps in Testing can issue refresh tokens that expire after seven days.
 > - If you see `invalid_grant`, re-run Step 4 (`--google-auth` → `--google-exchange`).
 
 ---
@@ -77,7 +77,7 @@ CALDAV_URL=https://caldav.fastmail.com/dav/calendars/user/you@example.com/Defaul
 CALDAV_USER=you@example.com
 CALDAV_PASS=your_app_password
 ```
-Then click **Settings → Test Calendar Sync** (or run `npm run sync-calendar:dry`) and **Applied Roles → Sync Calendar**.
+Use an HTTPS calendar collection URL for hosted calendars. Then click **Settings → Test Calendar Sync** (or run `npm run sync-calendar:dry`) and **Applied Roles → Sync Calendar**.
 
 ---
 
@@ -87,7 +87,7 @@ Then click **Settings → Test Calendar Sync** (or run `npm run sync-calendar:dr
    - Protected by a random 24-byte token saved in gitignored `local_storage_records/calendar_feed_token.txt` (override with `CALENDAR_FEED_TOKEN` in `.env.local`).
 2. **Subscribe in your calendar app:**
    - **Apple Calendar (macOS):** `File → New Calendar Subscription…` → paste URL → set auto-refresh (e.g. every hour).
-   - **Outlook / Thunderbird:** Subscribe from URL → paste URL.
+   - **Local clients:** Use a calendar client that fetches the feed directly from this machine. Use the downloadable .ics file for a one-time import into Outlook or other hosted calendars.
    - **Google Calendar note:** Google's *"From URL"* requires a publicly reachable HTTPS endpoint — it **cannot** read `127.0.0.1`. For Google Calendar, use **Option 1 (Google Calendar API)** above, or click **Calendar (.ics)** for one-time import.
 
 ---

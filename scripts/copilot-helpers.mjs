@@ -17,6 +17,7 @@ export const TRACKER_FILE = path.join(STORAGE_DIR, "job_applications.json");
 export const SENT_LOG_FILE = path.join(STORAGE_DIR, "sent_log.json");
 export const SEND_STATE_FILE = path.join(STORAGE_DIR, "send_state.json");
 export const PROFILE_FILE = path.join(ROOT_DIR, "config", "profile.json");
+const PROFILE_EXAMPLE_FILE = path.join(ROOT_DIR, "config", "profile.example.json");
 export const AI_PREFS_FILE = path.join(ROOT_DIR, "config", "ai-preferences.json");
 export const ENV_LOCAL_PATH = path.join(ROOT_DIR, ".env.local");
 
@@ -48,9 +49,9 @@ export function loadEnvLocal() {
 
 export function loadProfile() {
   ensureDirs();
-  if (!fs.existsSync(PROFILE_FILE)) return {};
+  const file = fs.existsSync(PROFILE_FILE) ? PROFILE_FILE : PROFILE_EXAMPLE_FILE;
   try {
-    return JSON.parse(fs.readFileSync(PROFILE_FILE, "utf8"));
+    return JSON.parse(fs.readFileSync(file, "utf8"));
   } catch {
     return {};
   }
@@ -58,7 +59,9 @@ export function loadProfile() {
 
 export function saveProfile(profile) {
   ensureDirs();
-  fs.writeFileSync(PROFILE_FILE, JSON.stringify(profile, null, 2), "utf8");
+  const pending = PROFILE_FILE + ".tmp";
+  fs.writeFileSync(pending, JSON.stringify(profile, null, 2), { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(pending, PROFILE_FILE);
 }
 
 export function loadAiPreferences() {
@@ -139,16 +142,17 @@ export function getMasterCvPath(profile = loadProfile()) {
   const rel = profile?.cv?.masterFile || "";
   if (!rel) return "";
   const full = path.isAbsolute(rel) ? rel : path.join(ROOT_DIR, rel);
-  return fs.existsSync(full) ? full : "";
+  return /\.(pdf|docx)$/i.test(full) && fs.statSync(full, { throwIfNoEntry: false })?.isFile() ? full : "";
 }
 
-export function getPreferredCvPath(job = null, profile = loadProfile()) {
-  if (job?.tailoredPdfFile) {
+export function getPreferredCvPath(job = null, profile = loadProfile(), choice = "preferred") {
+  if (choice === "none") return "";
+  if (choice !== "master" && job?.tailoredPdfFile) {
     const safeName = path.basename(String(job.tailoredPdfFile));
     const tailored = path.join(TAILORED_DIR, safeName);
     if (fs.existsSync(tailored)) return tailored;
   }
-  return getMasterCvPath(profile);
+  return choice === "tailored" ? "" : getMasterCvPath(profile);
 }
 
 export function daysSince(iso = "") {
@@ -156,6 +160,13 @@ export function daysSince(iso = "") {
   const ms = new Date(iso).getTime();
   if (Number.isNaN(ms)) return 0;
   return Math.max(0, Math.floor((Date.now() - ms) / 86400000));
+}
+
+export function missingApplicationFields(profile = {}) {
+  const missing = [];
+  if (!String(profile.fullName || "").trim() || /^(?:your(?: full)? name|your_)/i.test(profile.fullName)) missing.push("full name");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email || "") || /@example\.(?:com|org|net)$/i.test(profile.email)) missing.push("email");
+  return missing;
 }
 
 export function pickAnswerForQuestion(question = "", job = {}, profile = loadProfile()) {
@@ -177,8 +188,13 @@ export function pickAnswerForQuestion(question = "", job = {}, profile = loadPro
   if (/(?:right\s*to\s*work|eligib.*work|visa|sponsor|authoriz|permit)/i.test(q) && clean(pref.workAuthorizationNote)) {
     return clean(pref.workAuthorizationNote);
   }
-  if (/(?:salary|hourly|pay\s*rate|wage|compensation|rate\s*expect)/i.test(q) && clean(pref.salaryExpectation)) {
-    return clean(pref.salaryExpectation);
+  if (/\bctc\b|cost to company/i.test(q)) {
+    const current = /\b(?:current|present|existing|last)\b/i.test(q);
+    const expected = /\b(?:expect\w*|desired|target)\b/i.test(q);
+    return current === expected ? "" : clean(current ? pref.currentCtc : pref.expectedCtc);
+  }
+  if (/\b(?:salary|hourly|pay\s*rate|wage|compensation|rate\s*expect)/i.test(q)) {
+    return /\b(?:current|present|existing|last)\b/i.test(q) ? "" : clean(pref.salaryExpectation);
   }
   if (/stakeholder|client|customer|manager|colleague|cross[-\s]?functional|communication/i.test(q) && clean(ans.stakeholderExample)) {
     return clean(ans.stakeholderExample);
@@ -189,7 +205,7 @@ export function pickAnswerForQuestion(question = "", job = {}, profile = loadPro
   if (/motivat|why.*(?:interested|apply|join|excited|want.*work|role)|1.?2\s+sentences/i.test(q) && clean(ans.motivation)) {
     return clean(ans.motivation).replace(/\{company\}/gi, company).replace(/\{role\}/gi, title);
   }
-  return clean(ans.summary) || clean(ans.motivation) || clean(ans.recentProjectOrAchievement) || "";
+  return /\b(?:about yourself|introduce yourself|personal summary|professional summary)\b/i.test(q) ? clean(ans.summary) : "";
 }
 
 const KNOWN_AGENCY_NAMES = new Set([

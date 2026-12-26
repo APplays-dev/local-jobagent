@@ -461,6 +461,9 @@ export async function syncEmailOutcomes({ dryRun = false, sinceDate } = {}) {
   const pass = process.env.GMAIL_APP_PASSWORD;
   const imapHost = process.env.IMAP_HOST || "imap.gmail.com";
   const imapPort = Number(process.env.IMAP_PORT || 993);
+  if (/(?:^|\.)(?:outlook\.com|office365\.com)$/i.test(imapHost)) {
+    throw new Error("Outlook mail requires OAuth2. This IMAP connector supports password authentication only.");
+  }
   const effectiveSince = sinceDate || process.env.GMAIL_SYNC_SINCE || defaultSinceDate(90);
   if (!user || !pass) return { ok: false, error: "Set GMAIL_USER and GMAIL_APP_PASSWORD in .env.local first." };
 
@@ -634,8 +637,10 @@ export async function syncEmailOutcomes({ dryRun = false, sinceDate } = {}) {
       labeled,
       summaryCounts,
     };
-    if (!dryRun) saveTracker(jobs);
-    fs.writeFileSync(OUTCOME_REPORT_FILE, JSON.stringify(report, null, 2), "utf8");
+    if (!dryRun) {
+      saveTracker(jobs);
+      fs.writeFileSync(OUTCOME_REPORT_FILE, JSON.stringify(report, null, 2), "utf8");
+    }
     return report;
   } finally {
     client.close();

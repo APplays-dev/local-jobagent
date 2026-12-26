@@ -76,7 +76,7 @@ Works for **any profession** (operations, finance, healthcare, design, marketing
 - Open the IDE's **Integrated Terminal** (`Terminal → New Terminal` or `` Ctrl+` `` / `` Cmd+` ``).
 - Install packages:
   ```bash
-  npm install
+  npm ci
   ```
 - *(Only needed if Google Chrome is NOT installed on your computer:)*
   ```bash
@@ -85,12 +85,12 @@ Works for **any profession** (operations, finance, healthcare, design, marketing
 
 ### Step 3: Add Your Master CV & Edit Your Profile
 1. Put your CV PDF inside the `cv/` folder (for example: `cv/Alex_Rivera_CV.pdf`).
-2. Open [`config/profile.json`](./config/profile.json) in your IDE and replace the placeholders with your own details:
+2. Enter your details in **My Profile**, or copy the blank `config/profile.example.json` to `config/profile.json` and edit the private copy. Existing users can keep their current local file. Back it up outside the checkout before pulling an update that removes the former tracked template. Set:
    - `fullName`, `firstName`, `lastName`, `email`, `phone`, `location`, `city`, `postcode`, `country`
    - `links.linkedin`, `links.portfolio`, `links.github`
    - `cv.masterFile`: `"cv/Alex_Rivera_CV.pdf"` and `cv.uploadFilename`: `"Alex_Rivera_CV.pdf"`
    - `preferences.searchKeywords`: e.g. `["Operations Manager", "Project Coordinator"]` *(any field/role)*
-   - `preferences.searchLocation`: e.g. `"United Kingdom"`, `"United States"`, `"Remote"`
+   - `preferences.searchLocation` and, for India, `preferences.indiaOnly`, `preferences.currentCtc` and `preferences.expectedCtc`. Enter CTC with currency and period, for example `INR 18 LPA`.
    - `preferences.excludeKeywords`: words to skip, e.g. `["Intern", "Unpaid"]`
    - `answers`: your own first-person `summary`, `motivation`, `recentProjectOrAchievement`, and `stakeholderExample` (used to pre-fill open-ended text boxes)
 
@@ -119,7 +119,7 @@ Connecting Gmail lets the dashboard scan your inbox for **interviews, assessment
    npm run sync-emails:dry
    ```
 
-*(Using Outlook, Yahoo, or another IMAP provider? Set `IMAP_HOST` and `IMAP_PORT` in `.env.local` — e.g. `outlook.office365.com` / `993` — and optionally set `GMAIL_SYNC_SINCE=1-Jan-2026` to override the default 90-day lookback.)*
+Use an app password for compatible IMAP providers. The SMTP connector requires implicit TLS, usually port 465. Outlook.com mail requires OAuth2 and is unsupported by this mail connector.
 
 ### Step 5: Start the Local Server
 In your IDE terminal, run:
@@ -143,15 +143,20 @@ Open **http://127.0.0.1:4456** in your browser. Leave the terminal running while
 | **Insights** | View response rates and interview conversion by job board/portal and top matched keywords (`Closed / On Hold` separated from personal rejections). |
 | **Add Job** | Manually add **any** job — white-collar, blue-collar, trades, warehouse, driving, retail, hospitality, or care — with optional **Contact Email** and **Job Description** for real keyword scoring, cover letters, and tailored PDF CVs. |
 | **My Profile** | View-first summary → **Edit Profile** for contact info, **Licences / Certifications** (`CSCS`, Forklift, Driving, DBS, Food Hygiene, SIA, First Aid), **Shift / Availability**, **Right to Work**, search/exclude keywords, optional **Custom RSS / Atom Feeds**, and written answers. |
-| **Settings** | Read-only `.env.local` status, **Test IMAP Connection**, IMAP/SMTP presets (Gmail/Outlook/Yahoo/iCloud/Fastmail), **Save Job** bookmarklet, and **AI Routing & Per-Task Model Selection** (`Edit AI Routing`, `Refresh Models`, `Test AI Routing`, deprecation warnings + 1-click swap). |
+| **Settings** | Read-only `.env.local` status, **Test IMAP Connection**, IMAP/SMTP presets (Gmail/Yahoo/Fastmail), **Save Job** bookmarklet, and **AI Routing & Per-Task Model Selection** (`Edit AI Routing`, `Refresh Models`, `Test AI Routing`, deprecation warnings + 1-click swap). |
 
 ### Blue-Collar, Trades, Service & Local Jobs Quick Start
 1. In **My Profile → Edit Profile**, set `Search Location` to your city (e.g. `Birmingham, UK`), enter role keywords (e.g. `forklift, warehouse, picking, packing, shifts`), and fill **Licences / Certifications** & **Shift / Availability**.
 2. Click **Run Discovery** — **Reed UK** and **NHS Jobs UK** run immediately with **zero API keys** (add free `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` for any country, or paste **Google Alerts RSS** URLs into **Custom RSS / Atom Feeds**).
 3. For local ads (Indeed, Gumtree, shop windows), use **Add Job** (or the **Save Job** bookmarklet) and paste the description & contact email — scoring, drafts, tailored PDF CVs, direct email apply, and inbox sync all work cleanly.
 
-### First-Time Login for LinkedIn / Job Portals
-The first time you click **Auto-Fill in Chrome**, Playwright opens a dedicated local Chrome window whose session cookies are stored inside `local_storage_records/browser_profile/`. Sign in once to LinkedIn (or any job portal) inside that window — future runs stay signed in automatically.
+### India discovery and review-first applications
+
+- In **My Profile**, enter an Indian city, a phone number with the country code, and your search keywords. Enable **India-only discovery** to keep locations that explicitly include India and jobs explicitly open worldwide. Generic remote jobs without an eligibility location are omitted. The city is used when a connector supports a location query.
+- For Adzuna India, set `ADZUNA_COUNTRY=in` and your API credentials in `.env.local`. You can also add employer Greenhouse, Lever, or Ashby boards under `preferences.atsBoards`. See the example in `config/ats-boards.example.json`.
+- For Naukri, Foundit, Shine, Apna, Internshala, LinkedIn India and Indeed India, use **Add Job** or try the Save Job extension. These boards have no native discovery connector in this release. Use the original job page to apply. Board-specific prefill has not been verified.
+- **Auto-Fill** opens the application URL and fills known fields on the visible page. Check the report, attach the CV you reviewed, and submit in Chrome yourself. If a sign-in or CAPTCHA appears, complete it in the browser. Portal cookies stay in ignored local storage.
+- Enter confirmed employment and education in My Profile before generating a tailored PDF. The PDF uses profile facts. The original CV stays available separately for email. Preview the recipient, subject and attachment before sending.
 
 ---
 
@@ -161,10 +166,10 @@ The first time you click **Auto-Fill in Chrome**, Playwright opens a dedicated l
 | --- | --- |
 | `npm start` | Start the local dashboard on `http://127.0.0.1:4456` |
 | `npm run doctor` | Read-only preflight check (profile, CV, `.env.local` booleans, AI deprecation warnings, storage — never prints secrets) |
-| `npm test` | Run the automated unit test suite (`19 / 19` checks) |
+| `npm test` | Run the automated unit tests |
 | `npm run discover` | Pull fresh local & remote jobs across Reed UK, NHS Jobs, Adzuna, RSS, Remotive, Arbeitnow, Himalayas & ATS boards |
 | `npm run tailor` | Test offline/AI match scoring & cover letter drafting from the CLI |
-| `npm run email-apply` | Send a direct SMTP application email with PDF CV attached |
+| `npm run email-apply` | Preview with `--dry-run`. Use `--confirm` after reviewing the recipient, message, and attachment. Choose `--attachment master` or `--attachment tailored`. |
 | `npm run sync-emails` | Scan IMAP and update application outcome statuses |
 | `npm run sync-emails:dry` | Preview IMAP matches without modifying your tracker |
 | `npm run sync-calendar` | Sync Interviews, Assessments, Offers & Follow-Ups to Google Calendar / CalDAV |
@@ -204,7 +209,7 @@ Want an AI coding agent (**Antigravity**, **Cursor**, **Claude Code**, **Codex**
 Want step-by-step setup for:
 - **Free AI keys** (Ollama, Groq, Gemini, OpenRouter) & **paid keys** (OpenAI, Anthropic) with live `/models` discovery
 - **Free job-board API keys** (`Adzuna` global, `Reed UK`, and **Google Alerts RSS**)
-- **Non-Gmail IMAP/SMTP App Passwords** (Outlook, Yahoo, iCloud, Fastmail)
+- **Non-Gmail IMAP/SMTP App Passwords** (compatible providers such as Yahoo and Fastmail)
 - **Calendar reminders (`.ics`)** for Google Calendar, Apple Calendar & Outlook (zero OAuth!)
 - **Calendar sync** (Google Calendar API, CalDAV for iCloud/Fastmail/Nextcloud, and live `.ics` feed) → see [`CALENDAR_SYNC_GUIDE.md`](./CALENDAR_SYNC_GUIDE.md)
 - **Mobile access** (home Wi-Fi `HOST=0.0.0.0`, Tailscale, or Android Termux)
@@ -214,10 +219,14 @@ See [`MOBILE_AND_FREE_AI_GUIDE.md`](./MOBILE_AND_FREE_AI_GUIDE.md) — full step
 ---
 
 ## Privacy, Terms, Legal Disclaimer & Safety
-- All personal data lives strictly in `.env.local`, `config/ai-preferences.json`, `cv/`, and `local_storage_records/` — all ignored by `.gitignore`.
-- Never commit `.env.local`, `config/ai-preferences.json`, `local_storage_records/browser_profile/`, or populated `job_applications.json`.
+- Personal application data lives in `config/profile.json`, `.env.local`, `config/ai-preferences.json`, `cv/`, and `local_storage_records/` — all ignored by `.gitignore`.
+- Never commit `config/profile.json`, `.env.local`, `config/ai-preferences.json`, `local_storage_records/browser_profile/`, or populated `job_applications.json`.
 - Playwright autofill never solves or bypasses CAPTCHAs or login gates.
 - **Provided "AS IS" with no warranty or liability.** Review every generated CV, cover letter, answer, recipient, and Agency vs. Direct wording before sending. Full terms: [`TERMS_AND_DISCLAIMER.md`](./TERMS_AND_DISCLAIMER.md) · [`PRIVACY.md`](./PRIVACY.md) · [`SECURITY.md`](./SECURITY.md) · [`LICENSE`](./LICENSE).
+
+## Release checks
+
+Use `npm ci` for a locked install. Run `npm run check:release` against the files Git tracks, then `npm test` and `npm run test:smoke`. The browser smoke test uses sample data and a local test form. Build download ZIPs from the release tag with `git archive` so ignored application files are excluded.
 
 ## Contributing & Support
 If this tool helped organize your job search, please **star the repository** so others can find it, and feel free to open an issue or pull request for new job-board parsers, ATS selectors, or UI improvements.

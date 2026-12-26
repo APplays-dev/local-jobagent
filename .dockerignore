@@ -6,6 +6,12 @@ node_modules
 !.env.example
 local_storage_records
 config/ai-preferences.json
+config/profile.json
+cv
+*.key
+*.pem
+*.pfx
+*.p12
 docs
 extension
 tests

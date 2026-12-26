@@ -48,7 +48,7 @@ Then open `http://127.0.0.1:4456` in Chrome on your phone. *(Skip Playwright Chr
 ### Option D — Running an AI Coding Agent From Mobile
 If you want to tweak code or config from your phone without a laptop open:
 - **GitHub Codespaces** (free monthly allowance on GitHub) in your mobile browser + GitHub Copilot Free.
-- **Remote IDE / chat apps** pointing at your forked GitHub repo (e.g., review/edit `config/profile.json` or paste prompts from `AGENT_SETUP_GUIDE.md` in a web AI chat and commit edits directly via GitHub's mobile app).
+- **Remote IDE / chat apps** can edit source and public examples. Keep the populated profile, CV and credentials on your machine.
 
 ---
 
@@ -159,9 +159,9 @@ Remember: **Reed UK, NHS Jobs UK, Remotive, Arbeitnow, and Himalayas work with z
 ### B. Non-Gmail IMAP & SMTP Connections (App Passwords)
 Open **Settings → Email Provider Presets (IMAP & SMTP)** to copy the exact host/port snippet for your inbox:
 - **Gmail:** Enable 2-Step Verification → https://myaccount.google.com/apppasswords → 16-char password (`imap.gmail.com:993`, `smtp.gmail.com:465`).
-- **Outlook / Hotmail:** Account Security → 2-Step Verification → App Password (`outlook.office365.com:993`, `smtp-mail.outlook.com:587`). *(Work/Microsoft 365 orgs may require admin-enabled IMAP/App Passwords.)*
+- **Outlook.com / Hotmail mail:** Requires OAuth2. The built-in mail connector does not support OAuth2. Outlook calendar file import remains available.
 - **Yahoo Mail:** Account Security → Generate App Password (`imap.mail.yahoo.com:993`, `smtp.mail.yahoo.com:465`).
-- **iCloud Mail:** https://account.apple.com/ → Sign-In & Security → App-Specific Passwords (`imap.mail.me.com:993`, `smtp.mail.me.com:587`).
+- **iCloud Mail:** Use an app-specific password for IMAP. For SMTP, iCloud requires STARTTLS, which this connector does not implement.
 - **Fastmail:** Settings → Privacy & Security → App Passwords (`imap.fastmail.com:993`, `smtp.fastmail.com:465`).
 - Click **Settings → Test IMAP Connection** to verify read-only before running a full sync.
 - **Auto-label LinkedIn out of Inbox & highlight pending actions:** Because `gmail-sync.mjs` scans `[Gmail]/All Mail`, you can safely keep LinkedIn noise out of your Inbox via a Gmail filter (`from:(@linkedin.com OR @e.linkedin.com)` → *Skip the Inbox* + *Apply label `LinkedIn`*), OR opt in via `.env.local` (`GMAIL_LABEL_LINKEDIN=true`, `GMAIL_LABEL_ACTION_NEEDED=true`). Both default to `false` so your inbox is never altered unexpectedly.

@@ -21,7 +21,7 @@ Data leaves your device **only** when you explicitly configure and trigger a con
 | Optional Feature | Data Sent | Recipient |
 | --- | --- | --- |
 | **Job Discovery** (`Run Discovery`) | Search keywords & city/location | Reed, NHS Jobs, Adzuna, Remotive, Arbeitnow, Himalayas, configured Greenhouse/Ashby/Lever boards, or your custom RSS URLs |
-| **Email Sync** (`IMAP`) | Your IMAP login & search queries | Your configured email provider (Gmail, Outlook, Yahoo, iCloud, Fastmail, etc.) |
+| **Email Sync** (`IMAP`) | Your IMAP login & search queries | Your configured email provider (Gmail and other password-capable IMAP providers) |
 | **Email Apply** (`SMTP`) | Recipient address, subject, cover letter, and CV PDF | Your configured SMTP provider and the recipient you choose |
 | **AI Drafting / Live Models** | Job excerpt & profile fields needed for the draft (never API keys sent to the browser) | Only the provider(s) you configure (local **Ollama** stays 100% offline; cloud providers like **Google AI Studio free tier** may use prompts to improve their products — check each provider's policy) |
 | **Calendar Sync** | Event title, date/time, location, notes, and job link | Google Calendar or your configured CalDAV server |
