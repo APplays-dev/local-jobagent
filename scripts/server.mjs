@@ -777,7 +777,7 @@ function renderSettings() {
         '<button class="btn" id="btn-copy-snippet">Copy .env.local Snippet</button>' +
       '</div>' +
       '<div class="box"><div class="box-t">One-Click &ldquo;Save Job&rdquo; Bookmarklet</div>' +
-        '<p class="meta" style="margin:0 0 8px">Drag the button below to your browser&rsquo;s bookmarks bar. Click it on any job posting to clip it into Ready Queue immediately.</p>' +
+        '<p class="meta" style="margin:0 0 8px">Drag the button below to your browser&rsquo;s bookmarks bar. Click it on a job posting to preview the listing. Review it and select Add to Queue.</p>' +
         '<a class="btn solid" id="bm-link" href="' + esc(bmCode) + '">+ Save to Local JobAgent</a>' +
         '<pre class="code-pre">' + esc(bmCode.slice(0, 140)) + '...</pre>' +
       '</div>' +
