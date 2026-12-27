@@ -27,6 +27,7 @@ import {
 import { syncEmailOutcomes } from "./gmail-sync.mjs";
 import { discoverJobs } from "./discover.mjs";
 import { approvedApplyOrigins, autofillJobInBrowser } from "./playwright-apply.mjs";
+import { hostedApplication, manualJobBoard } from "./portal-policy.mjs";
 import {
   tailorForJob,
   scoreJobMatch,
@@ -200,7 +201,7 @@ const IMAP_PRESETS = {
 };
 let state = { jobs: [], profile: {}, config: {}, tab: 'applied', statusFilter: '', q: '', sort: 'newest', qSearch: '', qPortal: '', imapPreset: 'gmail', editingProfile: false, editingAi: false, expanded: {} };
 function safeLink(value) { try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : ''; } catch { return ''; } }
-function canAutoApply(j) { const url = safeLink(j.applyUrl); return url && !j.browserApplyAttempt && state.config.autoApplyOrigins?.includes(new URL(url).origin); }
+function canAutoApply(j) { const url = safeLink(j.applyUrl); return url && !j.manualBoard && !j.hostedPortal && !j.browserApplyAttempt && state.config.autoApplyOrigins?.includes(new URL(url).origin); }
 function jobLink(j) { const url = safeLink(j.applyUrl); return url ? '<a class="link" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(j.title) + ' &#8599;</a>' : esc(j.title); }
 function csvCell(value) { let text = String(value ?? ''); if (/^(?:[=+@-]|[\\t\\r\\n]|\\s+[=+@-])/.test(text)) text = String.fromCharCode(39) + text; return '"' + text.replace(/"/g, '""') + '"'; }
 let clippedJob = null;
@@ -354,7 +355,7 @@ function renderQueue() {
     '<div class="table-wrap"><table><thead><tr><th style="width:45%">Company &middot; Role</th><th style="width:25%">Location &middot; Portal</th><th style="width:30%">Actions</th></tr></thead><tbody>' +
     (q.map(j => '<tr class="ar-row"><td class="lead"><strong>' + esc(j.company) + '</strong><span class="sep">&middot;</span>' + jobLink(j) + '<div class="meta">' + (j.matchScore ? 'Match: ' + esc(j.matchScore) + '%' : '') + srcBadge(j) + '</div></td>' +
       '<td data-label="Location">' + esc(j.location || '-') + ' &middot; ' + esc(j.portal || 'Portal') + '</td>' +
-      '<td data-label="Actions"><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn primary" data-fill="' + esc(j.id) + '">Auto-Fill</button> ' + (canAutoApply(j) ? '<button class="btn" data-auto="' + esc(j.id) + '">Auto-Apply</button> ' : '') + (j.browserApplyAttempt ? '<span class="meta">Check previous submission</span> ' : '') + '<button class="btn" data-tailor="' + esc(j.id) + '">Cover Letter &amp; Email</button> <button class="btn" data-mark="' + esc(j.id) + '">Mark Applied</button> <button class="btn" data-del="' + esc(j.id) + '">Delete</button></div></td></tr>').join('') || '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:24px">No roles matching your filter. Set your keywords in My Profile and click Run Discovery, or use Add Job.</td></tr>') +
+      '<td data-label="Actions"><div style="display:flex;gap:6px;flex-wrap:wrap">' + (j.manualBoard ? '<span class="meta">Apply on job board</span> ' : '<button class="btn primary" data-fill="' + esc(j.id) + '">' + (j.hostedPortal ? 'Prepare in Chrome' : 'Auto-Fill') + '</button> ') + (canAutoApply(j) ? '<button class="btn" data-auto="' + esc(j.id) + '">Auto-Apply</button> ' : '') + (j.browserApplyAttempt ? '<span class="meta">Check previous submission</span> ' : '') + '<button class="btn" data-tailor="' + esc(j.id) + '">Cover Letter &amp; Email</button> <button class="btn" data-mark="' + esc(j.id) + '">Mark Applied</button> <button class="btn" data-del="' + esc(j.id) + '">Delete</button></div></td></tr>').join('') || '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:24px">No roles matching your filter. Set your keywords in My Profile and click Run Discovery, or use Add Job.</td></tr>') +
     '</tbody></table></div>';
   el.querySelector('#q-search').oninput = e => {
     const pos = e.target.selectionStart;
@@ -546,7 +547,7 @@ function openTailorModal(job, draft, isFollowUp = false) {
       prepBtn.disabled = false;
       prepBtn.textContent = 'Refresh Prep & Q&A';
       if (!r.ok) { box.innerHTML = '<div class="meta">' + esc(r.error || 'Could not generate prep.') + '</div>'; return; }
-      const qa = (r.screeningAnswers || []).map(x => '<div style="margin-bottom:8px"><strong>' + esc(x.question) + '</strong><div class="meta" style="margin-top:2px;color:#d7e2dc">' + esc(x.answer) + '</div></div>').join('');
+      const qa = (r.screeningAnswers || []).map(x => '<div style="margin-bottom:8px"><strong>' + esc(x.question) + '</strong><div class="meta" style="margin-top:2px;color:#d7e2dc">' + esc(x.answer || 'Add a verified answer in My Profile before using this response.') + '</div></div>').join('');
       const tips = (r.interviewPrep || []).map(t => '<li>' + esc(t) + '</li>').join('');
       box.innerHTML = '<div class="box"><div class="box-t">Screening Q&amp;A &amp; Interview Prep (' + esc(r.provider) + ')</div>' + formatAttemptsHtml(r.aiAttempts) + qa + (tips ? '<ul style="margin:6px 0 0 18px;padding:0;font-size:12px">' + tips + '</ul>' : '') + '</div>';
     };
@@ -1029,7 +1030,7 @@ async function handleRequest(req, res) {
       ? `${configuredAi.join(" → ")} → local fallback`
       : "local-deterministic ($0 offline)";
     return send(200, {
-      jobs: loadTracker().map((j) => ({ ...j, hiringSource: classifyHiringSource(j) })),
+      jobs: loadTracker().map((j) => ({ ...j, hiringSource: classifyHiringSource(j), manualBoard: manualJobBoard(j.applyUrl), hostedPortal: hostedApplication(j.applyUrl)?.name || "" })),
       profile: p,
       sentLog: loadSentLog(),
       cvFound,
@@ -1359,6 +1360,7 @@ async function handleRequest(req, res) {
       if (missing.length) return send(400, { ok: false, error: "Complete your application profile: " + missing.join(", ") });
       const target = webUrl(job.applyUrl,{httpsOnly:true});
       if (!target) return send(400, { ok: false, error: "Use a public HTTPS application URL." });
+      if (manualJobBoard(target.href)) return send(403,{ok:false,error:"Apply directly on this job board. JobAgent can keep the listing and prepare drafts."});
       const autoSubmit = b.autoSubmit === true;
       if (autoSubmit && (b.confirmed !== true || !approvedApplyOrigins().includes(target.origin))) {
         return send(403,{ok:false,error:"Confirm this application and enable its origin in AUTO_APPLY_ORIGINS first."});

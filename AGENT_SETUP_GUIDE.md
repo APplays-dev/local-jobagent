@@ -22,7 +22,9 @@ The editor chooses its own model. These files give coding agents project instruc
 - Offline drafts and review-first Playwright workflows work without a model or API key.
 - Local Ollama: install Ollama, pull a text model with Ollama CLI, then start the local service. Set OLLAMA_URL=http://127.0.0.1:11434 and OLLAMA_MODEL to the installed tag in .env.local. Disable Ollama cloud features if you want offline-only operation. Restart JobAgent and select Settings > Refresh Models > Test AI Routing. Use different fast and strong tags in Settings if both are installed.
 - Cloud: OpenAI, Anthropic, OpenRouter, Groq and Gemini have provider adapters for compatible text-generation models. Set the provider key and model ID in .env.local. Use Refresh Models and Test AI Routing for your account. Set ALLOW_CLOUD_AI=true only if you want to send job excerpts and relevant profile facts to configured cloud services. A listed model can still reject a request because of permissions, endpoint support or rate limits.
-- For a compatible gateway, set OPENAI_BASE_URL and OPENAI_MODEL. Add OPENAI_API_KEY if the gateway requires one. A loopback gateway works with cloud drafting off. For a remote gateway, use HTTPS and opt in to cloud drafting. Configured providers can fall back to one another when cloud drafting is allowed. Browser submission always uses verified profile facts and never delegates decisions to a model.
+- For a compatible gateway, set OPENAI_BASE_URL and OPENAI_MODEL. Add OPENAI_API_KEY if the gateway requires one. A loopback gateway works with cloud drafting off. For a remote gateway, use HTTPS and opt in to cloud drafting. Configured providers can fall back to one another when cloud drafting is allowed. Models select verified fact IDs only. JobAgent renders the original facts and leaves unconfirmed screening answers empty. Browser submission never delegates decisions to a model.
+
+See [job board support](./JOB_BOARD_SUPPORT.md) for Indeed, Naukri, Greenhouse, Ashby and other boards.
 
 ## Find roles and apply
 

@@ -16,6 +16,12 @@ let submissions = 0;
 const fixture = createServer((req, res) => {
   res.setHeader("Content-Type", "text/html");
   if (req.method === "POST") { submissions++; req.resume(); res.end("<h1>Thank you for your application</h1>"); return; }
+  if (req.url.startsWith("/fixture/jobs/")) {
+    res.end('<form id="application-form"><label for="first_name">First Name*</label><input id="first_name" aria-required="true"><label for="email">Email*</label><input id="email" aria-required="true"><label id="sponsor-text" for="sponsor">Do you require sponsorship?</label><input id="sponsor" role="combobox" aria-required="true" aria-labelledby="sponsor-text"><label for="resume">Resume</label><input id="resume" type="file" required><button type="submit">Submit application</button></form>'); return;
+  }
+  if (req.url.endsWith("/application")) {
+    res.end('<div id="form" role="tabpanel"><label for="_systemfield_name">Name</label><input id="_systemfield_name" required><label for="_systemfield_email">Email</label><input id="_systemfield_email" type="email" required><fieldset><legend>When can you start?</legend><label><input type="radio" name="start">Immediately</label></fieldset><label for="_systemfield_resume">CV</label><input type="file" id="_systemfield_resume" required><button type="submit">Submit application</button></div>'); return;
+  }
   const extras = req.url === "/blocked" ? '<label>Government ID<input name="identity" required></label>' : req.url === "/captcha" ? '<div class="h-captcha">Verify you are human</div>' : "";
   res.end('<h1>Job Application</h1><form method="post"><label>First name<input name="first" required></label><label>Email<input type="email" name="email" required></label><label>Expected CTC<input name="ctc" required></label>' + extras + '<button type="submit">Submit</button></form>');
 });
@@ -59,7 +65,7 @@ try {
   const bootstrap = "import { chromium } from 'playwright';\n" +
     "const launch = chromium.launchPersistentContext.bind(chromium);\n" +
     "chromium.launchPersistentContext = async (dir, opts) => { const context = await launch(dir, { ...opts, headless: true }); " +
-    "await context.route('https://1.1.1.1/**', async route => { const request = route.request(); const response = await fetch(" +
+    "await context.route('**/*', async route => { const request = route.request(); if (!['1.1.1.1','job-boards.greenhouse.io','jobs.ashbyhq.com'].includes(new URL(request.url()).hostname)) return route.abort(); const response = await fetch(" +
     JSON.stringify("http://127.0.0.1:" + fixture.address().port) +
     " + new URL(request.url()).pathname, { method:request.method() }); await route.fulfill({status:response.status,contentType:'text/html',body:await response.text()}); }); return context; };\n" +
     "await import('./scripts/server.mjs');";
@@ -142,10 +148,27 @@ try {
   assert.equal(helpers.loadTracker().find(item=>item.id===eligible.id).status,"Awaiting Response");
   await api("/api/autofill",{id:eligible.id,autoSubmit:true,confirmed:true},409);
   assert.equal(submissions,1);
+  const examples = [
+    {host:"https://job-boards.greenhouse.io/fixture/jobs/1",fields:["First Name*","Email*"],pending:["Do you require sponsorship?","Resume"]},
+    {host:"https://jobs.ashbyhq.com/fixture/12345678-1234-4567-8123-123456789abc",fields:["Name","Email"],pending:["When can you start?","CV"]},
+  ];
+  for (const example of examples) {
+    const {job:hosted}=await (await api("/api/add-job",{title:"Hosted form fixture",company:"Test Fixture",applyUrl:example.host})).json();
+    const result = await (await api("/api/autofill",{id:hosted.id})).json();
+    assert.equal(result.attempted,false);
+    for (const label of example.fields) assert.ok(result.filledFields.includes(label),JSON.stringify(result));
+    for (const label of example.pending) assert.ok(result.requiredFields.includes(label),JSON.stringify(result));
+    await api("/api/autofill",{id:hosted.id,autoSubmit:true,confirmed:true},403);
+  }
+  for (const href of ["https://in.indeed.com/viewjob","https://www.naukri.com/job-listings-fixture"]) {
+    const {job:board}=await (await api("/api/add-job",{title:"Manual board fixture",company:"Test Fixture",applyUrl:href})).json();
+    await api("/api/autofill",{id:board.id},403);
+  }
+  assert.equal(submissions,1);
   await api("/api/status",{id:job.id,status:"Interview",interviewAt:"2027-01-15T15:00:00Z"});
   assert.match(await (await api("/api/calendar-all.ics")).text(), /BEGIN:VEVENT/);
   assert.deepEqual(browserErrors,[]);
-  console.log("Fresh dashboard, India discovery, review-only prefill, opt-in auto-apply, challenge holds, email preview, PDF and calendar smoke passed.");
+  console.log("Fresh dashboard, India discovery, review-only prefill, opt-in auto-apply, Greenhouse and Ashby handoff, manual job boards, challenge holds, email preview, PDF and calendar smoke passed.");
 } finally {
   if (browser) await browser.close();
   if (child?.exitCode === null && child.signalCode === null) {

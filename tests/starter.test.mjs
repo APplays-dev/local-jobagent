@@ -38,6 +38,7 @@ import {
   PROVIDER_MODEL_CATALOG,
   extractJsonBlock,
   sanitizeTailoredJson,
+  selectVerifiedFacts,
   buildDeterministicPrep,
 } from "../scripts/tailor.mjs";
 
@@ -239,8 +240,8 @@ test("buildFollowUpDraft, daysSince, and buildTailoredCvHtml work safely", () =>
     summary: "Tailored finance summary focused on forecasting.",
     experienceBullets: [["Rebuilt quarterly forecasting models"]],
   });
-  assert.match(overridden, /Tailored finance summary/);
-  assert.match(overridden, /Rebuilt quarterly forecasting models/);
+  assert.doesNotMatch(overridden, /Tailored finance summary|Rebuilt quarterly forecasting models/);
+  assert.match(overridden,/Built cash-flow dashboards/);
 });
 
 test("universal AI helpers, fallback order, and anti-hallucination guardrail work", () => {
@@ -263,9 +264,13 @@ test("universal AI helpers, fallback order, and anti-hallucination guardrail wor
     answers: { summary: "Cut turnaround time by 20% in operations." },
     experience: [{ role: "Analyst", company: "Co", bullets: ["Original bullet"] }],
   });
-  assert.match(safe.summary, /20%/);
-  assert.deepEqual(safe.experienceBullets[0], ["Improved reporting accuracy"]);
-  assert.equal(safe.rejectedCount, 1);
+  assert.equal(safe.summary,"Cut turnaround time by 20% in operations.");
+  assert.deepEqual(safe.experienceBullets[0], ["Original bullet"]);
+  assert.equal(safe.rejectedCount, 3);
+  const facts=[{id:1,text:"Used PostgreSQL in a training project."},{id:2,text:"Maintained internal Node.js services."}];
+  assert.deepEqual(selectVerifiedFacts('{"ids":[2,1,1]}',facts),[facts[1],facts[0]]);
+  assert.deepEqual(selectVerifiedFacts('{"ids":[1],"claim":"Used PostgreSQL in production"}',facts),[]);
+  assert.deepEqual(selectVerifiedFacts('{"ids":[99]}',facts),[]);
 
   const prep = buildDeterministicPrep(
     { company: "Acme", title: "Project Lead", description: "Manage budgeting and stakeholders." },

@@ -152,6 +152,8 @@ Open **http://127.0.0.1:4456** in your browser. Leave the terminal running while
 
 ### India discovery and review-first applications
 
+See the [job board support list](./JOB_BOARD_SUPPORT.md) for permitted discovery sources, hosted prefill, and manual application workflows.
+
 - In **My Profile**, enter an Indian city, a phone number with the country code, and your search keywords. Enable **India-only discovery** to keep locations that explicitly include India and jobs explicitly open worldwide. Generic remote jobs without an eligibility location are omitted. The city is used when a connector supports a location query.
 - For Adzuna India, set `ADZUNA_COUNTRY=in` and your API credentials in `.env.local`. You can also add employer Greenhouse, Lever, or Ashby boards under `preferences.atsBoards`. See the example in `config/ats-boards.example.json`.
 - For Naukri, Foundit, Shine, Apna, Internshala, LinkedIn India and Indeed India, use **Add Job** or try the Save Job extension. These boards have no native discovery connector in this release. Use the original job page to apply. Board-specific prefill has not been verified.

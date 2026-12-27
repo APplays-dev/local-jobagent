@@ -379,7 +379,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
           title: j.title || "Untitled",
           location: j.location || fallbackLocation,
           portal: "Ashby",
-          applyUrl: j.jobUrl || "",
+          applyUrl: j.applyUrl || j.jobUrl || "",
           postedAt: j.publishedAt ? new Date(j.publishedAt).toISOString() : new Date().toISOString(),
           description: stripHtml(j.descriptionPlain || j.descriptionHtml || "").slice(0, 2000),
         }));
