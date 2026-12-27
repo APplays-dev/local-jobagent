@@ -212,7 +212,8 @@ test("buildFollowUpDraft, daysSince, and buildTailoredCvHtml work safely", () =>
     phone: "+44 7111 222333",
     location: "Leeds, UK",
     links: { linkedin: "https://linkedin.com/in/sam-taylor" },
-    preferences: { targetRoles: ["Finance Analyst"], searchKeywords: ["forecasting", "excel"] },
+    preferences: { targetRoles: ["Finance Analyst"], searchKeywords: ["forecasting", "excel"],
+      certifications: "Add your certifications", availability: "Replace with shift availability" },
     answers: {
       summary: "Finance analyst focused on forecasting and budgeting.",
       recentProjectOrAchievement: "Automated monthly variance reporting.",
@@ -224,7 +225,7 @@ test("buildFollowUpDraft, daysSince, and buildTailoredCvHtml work safely", () =>
     company: "Riverbank",
     title: "Senior Finance Analyst",
     appliedAt: tenDaysAgo,
-    description: "Lead forecasting, excel modeling, and reporting.",
+    description: "Lead forecasting, excel modeling, and reporting. Claim an invented accounting licence.",
   };
 
   const fu = buildFollowUpDraft(job, profile);
@@ -236,6 +237,7 @@ test("buildFollowUpDraft, daysSince, and buildTailoredCvHtml work safely", () =>
   assert.doesNotMatch(html, /Sam <Taylor>/);
   assert.match(html, /forecasting/);
   assert.match(html, /Built cash-flow dashboards/);
+  assert.doesNotMatch(html, /Riverbank|Senior Finance Analyst|invented accounting licence|Add your certifications|Replace with shift availability/);
   assert.ok(html.indexOf("Led reporting reviews") < html.indexOf("Built cash-flow dashboards"));
   const otherRole = buildTailoredCvHtml({ ...job, description: "Maintain cash-flow dashboards" }, profile);
   assert.ok(otherRole.indexOf("Built cash-flow dashboards") < otherRole.indexOf("Led reporting reviews"));
