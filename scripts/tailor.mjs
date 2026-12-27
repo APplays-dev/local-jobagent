@@ -5,6 +5,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { TAILORED_DIR, ensureDirs, loadEnvLocal, loadProfile, loadAiPreferences, normalizeCompany, classifyHiringSource } from "./copilot-helpers.mjs";
 import { webUrl } from "./web-safety.mjs";
@@ -639,6 +640,7 @@ function escHtml(s = "") {
 
 export function buildTailoredCvHtml(job = {}, profile = loadProfile(), match = null, tailoredOverride = null) {
   const safe = sanitizeTailoredJson(tailoredOverride,profile);
+  const terms = new Set(extractTerms(`${job.title || ""} ${job.description || ""}`));
   const name = profile.fullName && !/YOUR FULL NAME/i.test(profile.fullName) ? profile.fullName : "Your Name";
   const contact = [
     profile.location || [profile.city, profile.country].filter(Boolean).join(", "),
@@ -664,8 +666,10 @@ export function buildTailoredCvHtml(job = {}, profile = loadProfile(), match = n
 
   const expHtml = expList.length
     ? `<section><h2>Experience</h2>${expList.map((e, idx) => {
-        const overrideBullets = safe.experienceBullets?.[idx];
-        const bullets = Array.isArray(overrideBullets) && overrideBullets.length ? overrideBullets : (Array.isArray(e.bullets) ? e.bullets : []);
+    const bullets = safe.experienceBullets?.[idx] || (Array.isArray(e.bullets) ? e.bullets : [])
+      .map(cleanFact).filter(Boolean)
+      .map(text => ({ text, score: extractTerms(text).filter(term => terms.has(term)).length }))
+      .sort((a, b) => b.score - a.score).map(bullet => bullet.text);
         return `<div class="item"><div class="item-head"><strong>${escHtml(e.role || e.title || "")}${e.company ? " &mdash; " + escHtml(e.company) : ""}</strong><span>${escHtml(e.dates || "")}</span></div>${e.location ? `<div class="sub">${escHtml(e.location)}</div>` : ""}${bullets.length ? `<ul>${bullets.map((b) => `<li>${escHtml(b)}</li>`).join("")}</ul>` : ""}</div>`;
       }).join("")}</section>`
     : "";
@@ -721,7 +725,15 @@ export function buildTailoredCvHtml(job = {}, profile = loadProfile(), match = n
 </html>`;
 }
 
-export async function generateTailoredCvPdf(job = {}, profile = loadProfile(), { useAi = true } = {}) {
+export async function openTailoredCvBrowser() {
+  const { chromium } = await import("playwright");
+  for (const channel of [undefined, "chrome", "msedge"]) {
+    try { return await chromium.launch({ headless: true, channel }); } catch {}
+  }
+  throw new Error("Playwright browser unavailable. Run: npx playwright install chromium");
+}
+
+export async function generateTailoredCvPdf(job = {}, profile = loadProfile(), { useAi = true, sharedBrowser } = {}) {
   loadEnvLocal();
   ensureDirs();
   const match = scoreJobMatch(job, profile);
@@ -731,32 +743,29 @@ export async function generateTailoredCvPdf(job = {}, profile = loadProfile(), {
   if (useAi) {
     const result = await rankProfileFacts(job,profile,"cv",aiAttempts);
     if (result) {
-      tailoredOverride = { experienceBullets:(Array.isArray(profile.experience) ? profile.experience : []).map((_,index) => result.selected.filter(fact=>fact.experienceIndex===index).map(fact=>fact.text)) };
+      const experience = Array.isArray(profile.experience) ? profile.experience : [];
+      const experienceBullets = experience.map((_, index) => result.selected.filter(fact => fact.experienceIndex === index).map(fact => fact.text));
+      if (experienceBullets.some(bullets => bullets.length)) tailoredOverride = { experienceBullets };
       aiProvider = result.provider;
     }
   }
   const html = buildTailoredCvHtml(job, profile, match, tailoredOverride);
   const safeComp = normalizeCompany(job.company || "company").slice(0, 24) || "company";
   const safeRole = normalizeCompany(job.title || "role").slice(0, 28) || "role";
-  const fileName = `${safeComp}_${safeRole}.pdf`;
+  const fileName = `${safeComp}_${safeRole}_${randomUUID()}.pdf`;
   const outPath = path.join(TAILORED_DIR, fileName);
 
-  const { chromium } = await import("playwright");
-  let browser;
-  for (const channel of ["chrome", "msedge", undefined]) {
-    try {
-      browser = await chromium.launch({ headless: true, ...(channel ? { channel } : {}) });
-      break;
-    } catch {}
-  }
-  if (!browser) throw new Error("Playwright browser unavailable. Run: npx playwright install chromium");
+  const browser = sharedBrowser ? await sharedBrowser() : await openTailoredCvBrowser();
+  let page;
   try {
-    const page = await browser.newPage();
+    page = await browser.newPage();
     await page.setContent(html, { waitUntil: "load" });
-    await page.pdf({ path: outPath, format: "A4", printBackground: true });
-    return { ok: true, fileName, outPath, match, provider: aiProvider, aiAttempts, rejectedHallucinations: tailoredOverride?.rejectedCount || 0 };
+    const pdf = await page.pdf({ format: "A4", printBackground: true });
+    fs.writeFileSync(outPath, pdf, { flag: "wx", mode: 0o600 });
+    return { ok: true, fileName, outPath, sha256: createHash("sha256").update(pdf).digest("hex"), match, provider: aiProvider, aiAttempts, rejectedHallucinations: 0 };
   } finally {
-    await browser.close();
+    if (sharedBrowser) await page?.close().catch(() => {});
+    else await browser.close().catch(() => {});
   }
 }
 

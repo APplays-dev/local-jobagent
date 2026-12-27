@@ -1,6 +1,6 @@
 import fs from "node:fs";
-import path from "node:path";
-import { BROWSER_PROFILE_DIR, getPreferredCvPath, loadProfile, pickAnswerForQuestion } from "./copilot-helpers.mjs";
+import { createHash } from "node:crypto";
+import { BROWSER_PROFILE_DIR, loadProfile, pickAnswerForQuestion } from "./copilot-helpers.mjs";
 import { webUrl, publicAddresses } from "./web-safety.mjs";
 import { hostedApplication, isAshbyFormRead, manualJobBoard } from "./portal-policy.mjs";
 
@@ -64,15 +64,14 @@ function applicationValue(label, field, profile, job, autoSubmit) {
   return pickAnswerForQuestion(label, job, profile);
 }
 
-export async function autofillJobInBrowser(job, { attachment = "none", autoSubmit = false, beforeSubmit } = {}) {
+export async function autofillJobInBrowser(job, { approvedCv, autoSubmit = false, beforeSubmit } = {}) {
   const portal = hostedApplication(job?.applyUrl);
   const url = portal?.url || webUrl(job?.applyUrl,{httpsOnly:true});
   if (!url || url.port) throw new Error("Use a public HTTPS application URL, or open the job manually.");
   if (manualJobBoard(url.href)) throw new Error("Use this job board directly. JobAgent keeps the listing and drafts locally.");
   await publicAddresses(url.hostname);
   const profile = loadProfile();
-  const cvPath = portal ? "" : getPreferredCvPath(job,profile,attachment);
-  if (!portal && attachment !== "none" && !cvPath) throw new Error("Selected CV is unavailable.");
+  if (autoSubmit && (portal || !approvedCv)) throw new Error("Auto-Apply requires a supported form and an approved CV.");
   const { chromium } = await import("playwright");
   const context = await openContext(chromium);
   const page = await context.newPage();
@@ -96,7 +95,8 @@ export async function autofillJobInBrowser(job, { attachment = "none", autoSubmi
         try { payload = request.postDataJSON(); } catch {}
         if (isAshbyFormRead(destination,request.method(),payload)) return route.fallback();
       }
-      if (!top || request.method() !== "POST" || request.url() !== allowedPost) return route.abort();
+      if (!top || request.method() !== "POST" || request.url() !== allowedPost
+        || !/^multipart\/form-data;\s*boundary=/i.test(request.headers()["content-type"] || "")) return route.abort();
       allowedPost = "";
     }
     return route.fallback();
@@ -148,15 +148,15 @@ export async function autofillJobInBrowser(job, { attachment = "none", autoSubmi
     }
     result.filled = result.filledFields.length;
 
-    const fileInputs = await form.locator('input[type="file"]').all();
-    if (cvPath && fileInputs.length === 1) {
-      const input = fileInputs[0];
-      const label = await input.evaluate(labelFor);
-      const info = fs.statSync(cvPath);
-      if (/\b(?:cv|resume|résumé)\b/i.test(label) && info.size <= 12*1024*1024) {
-        await input.setInputFiles({ name:path.basename(cvPath),mimeType:cvPath.toLowerCase().endsWith(".pdf")
-          ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",buffer:fs.readFileSync(cvPath) },{timeout:2500});
-        result.uploaded = true;
+    let cvInput;
+    if (autoSubmit) {
+      const cvInputs = [];
+      for (const input of await form.locator('input[type="file"]:enabled').all()) {
+        if (/(?:^|[^\p{L}])(?:cv|resume|résumé)(?:$|[^\p{L}])/iu.test(await input.evaluate(labelFor))) cvInputs.push(input);
+      }
+      if (cvInputs.length === 1 && await cvInputs[0].getAttribute("name")) {
+        cvInput = cvInputs[0];
+        result.uploaded = await cvInput.setInputFiles(approvedCv, { timeout: 2500 }).then(() => true).catch(() => false);
       }
     }
 
@@ -191,7 +191,7 @@ export async function autofillJobInBrowser(job, { attachment = "none", autoSubmi
     result.requiredFields = [...new Set(controls)];
     if (!autoSubmit) return pause("Review and submit in Chrome.");
     if (result.requiredFields.length) return pause("Complete the listed fields and submit in Chrome.");
-    if (fileInputs.length && !result.uploaded) return pause("Check the CV upload field and attach your CV manually.");
+    if (!result.uploaded) return pause("The approved CV needs a clear upload field. Attach it and finish in Chrome.");
     if (!(await form.locator('input[type="email"], input[autocomplete="email"], input[name="email" i]').count()) || result.filled < 2) {
       return pause("Review the candidate details and submit in Chrome.");
     }
@@ -208,15 +208,25 @@ export async function autofillJobInBrowser(job, { attachment = "none", autoSubmi
     }
     const target = await button.evaluate(el => {
       const form = el.form;
-      return form && form.method.toLowerCase() === "post" && (!form.target || form.target === "_self")
-        && !el.hasAttribute("formaction") && !el.hasAttribute("formmethod") && !el.hasAttribute("formtarget")
+      return form && form.method.toLowerCase() === "post" && form.enctype === "multipart/form-data" && (!form.target || form.target === "_self")
+        && !el.hasAttribute("formaction") && !el.hasAttribute("formmethod") && !el.hasAttribute("formtarget") && !el.hasAttribute("formenctype")
         && !form.noValidate && !el.formNoValidate && form.checkValidity() ? form.action : "";
     });
     const action = webUrl(target,{httpsOnly:true});
     if (!action || action.origin !== url.origin || !approvedApplyOrigins().includes(action.origin)) {
-      return pause("This form is outside the approved auto-apply destinations. Review it in Chrome.");
+      return pause("Auto-Apply requires a supported form that sends the CV to the approved employer origin. Review it in Chrome.");
     }
-    if (!beforeSubmit?.()) return pause("A prior attempt is on record. Check the employer before trying again.");
+    const sentCv = await cvInput.evaluate(async input => {
+      const files = new FormData(input.form).getAll(input.name);
+      if (files.length !== 1 || !(files[0] instanceof File)) return null;
+      const file = files[0];
+      const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      return { name: file.name, sha256: Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("") };
+    }).catch(() => null);
+    if (sentCv?.name !== approvedCv.name || sentCv.sha256 !== createHash("sha256").update(approvedCv.buffer).digest("hex")) {
+      return pause("The form attachment could not be verified. Check the CV and submit manually in Chrome.");
+    }
+    if (!beforeSubmit?.()) return pause("The CV approval changed or a prior attempt is on record. Review the queue before continuing.");
     result.attempted = true;
     allowedPost = action.href;
     const receipt = page.waitForResponse(response => response.request().method() === "POST"

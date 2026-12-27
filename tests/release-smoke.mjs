@@ -23,7 +23,8 @@ const fixture = createServer((req, res) => {
     res.end('<div id="form" role="tabpanel"><label for="_systemfield_name">Name</label><input id="_systemfield_name" required><label for="_systemfield_email">Email</label><input id="_systemfield_email" type="email" required><fieldset><legend>When can you start?</legend><label><input type="radio" name="start">Immediately</label></fieldset><label for="_systemfield_resume">CV</label><input type="file" id="_systemfield_resume" required><button type="submit">Submit application</button></div>'); return;
   }
   const extras = req.url === "/blocked" ? '<label>Government ID<input name="identity" required></label>' : req.url === "/captcha" ? '<div class="h-captcha">Verify you are human</div>' : "";
-  res.end('<h1>Job Application</h1><form method="post"><label>First name<input name="first" required></label><label>Email<input type="email" name="email" required></label><label>Expected CTC<input name="ctc" required></label>' + extras + '<button type="submit">Submit</button></form>');
+  const cv = req.url === "/no-cv" ? "" : '<label>Resume<input name="resume" type="file" required></label>';
+  res.end('<h1>Job Application</h1><form method="post" enctype="multipart/form-data"><label>First name<input name="first" required></label><label>Email<input type="email" name="email" required></label><label>Expected CTC<input name="ctc" required></label>' + extras + cv + '<button type="submit">Submit</button></form>');
 });
 fixture.listen(0, "127.0.0.1");
 await once(fixture, "listening");
@@ -80,8 +81,9 @@ try {
   await Promise.race([once(child.stdout, "data"), once(child, "exit").then(() => { throw Error("Server exited before startup"); })]);
   const base = "http://127.0.0.1:" + port;
   async function api(route, body, status = 200) {
-    const response = await fetch(base + route, { signal: AbortSignal.timeout(35000),
-      ...(body === undefined ? {} : { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) }) });
+    const response = await fetch(base + route, { signal: AbortSignal.timeout(90000),
+      ...(body === undefined ? {} : { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) }) })
+      .catch(error => { throw new Error(route + " did not respond: " + error.message, { cause: error }); });
     assert.equal(response.status, status, route + " " + (response.status === status ? "" : await response.text()));
     return response;
   }
@@ -123,7 +125,23 @@ try {
   assert.match((await (await api("/api/email-apply", mail, 400)).json()).error, /confirm/i);
   assert.match((await (await api("/api/email-apply", {...mail, dryRun:true}, 400)).json()).error, /CV/);
   assert.equal((await (await api("/api/tailor",{id:job.id})).json()).ok,true);
-  const pdf = await (await api("/api/tailor-pdf",{id:job.id})).json();
+  const {job:captcha} = await (await api("/api/add-job",{title:job.title, company:job.company,applyUrl:"https://1.1.1.1/captcha"})).json();
+  const {job:eligible} = await (await api("/api/add-job",{title:"Complete fixture",company:"Test Fixture",applyUrl:"https://1.1.1.1/complete"})).json();
+  const {job:noCv} = await (await api("/api/add-job",{title:"No CV field fixture",company:"Test Fixture",applyUrl:"https://1.1.1.1/no-cv"})).json();
+  await page.reload();
+  await page.getByRole("button", { name:"Ready Queue", exact:true }).click();
+  for (const item of [job, captcha, eligible, noCv]) {
+    await page.locator('[data-cv-select="' + item.id + '"]').check();
+  }
+  const batchResponse = page.waitForResponse(response => response.url().endsWith("/api/tailor-pdf/batch"), { timeout: 90000 });
+  await page.getByRole("button", { name:"Generate CVs (4/10)", exact:true }).click();
+  const { results } = await (await batchResponse).json();
+  assert.equal(results.length,4);
+  for (const item of results) assert.equal(item.ok,true,JSON.stringify(item));
+  assert.equal(new Set(results.map(item=>item.fileName)).size,4);
+  assert.equal(submissions,0);
+  const pdfFor = item => results.find(result => result.id === item.id).fileName;
+  const pdf = results.find(item => item.id === job.id);
   assert.match(Buffer.from(await (await api("/api/cv/" + encodeURIComponent(pdf.fileName))).arrayBuffer()).subarray(0,5).toString(), /%PDF-/);
   assert.ok((await (await api("/api/email-apply",{...mail, attachment:"tailored", dryRun:true})).json()).attachedCv.endsWith(".pdf"));
   const result = await (await api("/api/autofill", {id:job.id})).json();
@@ -131,19 +149,46 @@ try {
   assert.equal(submissions,0);
   assert.ok(result.filledFields.includes("Expected CTC"));
   assert.ok(result.requiredFields.includes("Government ID"));
-  assert.equal(helpers.loadTracker()[0].status,"Ready to Apply");
-  const blocked = await (await api("/api/autofill", {id:job.id,autoSubmit:true,confirmed:true})).json();
+  assert.equal(helpers.loadTracker().find(item=>item.id===job.id).status,"Ready to Apply");
+  const auto = (item, approvedFile = pdfFor(item)) => ({ id:item.id, autoSubmit:true, confirmed:true, approvedFile });
+  const approve = (item, fileName = pdfFor(item)) => api("/api/tailor-pdf/approve", { id:item.id, fileName });
+  await api("/api/autofill", auto(job), 409);
+  await api("/api/tailor-pdf/approve", { id:job.id, fileName:pdfFor(captcha) }, 409);
+  const approving = page.waitForResponse(response => response.url().endsWith("/api/tailor-pdf/approve"));
+  await page.locator('[data-cv-approval="' + job.id + '"]').click();
+  assert.ok((await approving).ok());
+  await page.locator('[data-auto="' + job.id + '"]').waitFor();
+  const blocked = await (await api("/api/autofill", auto(job))).json();
   assert.ok(blocked.requiredFields.includes("Government ID"));
   assert.equal(blocked.attempted,false);
-  const {job:captcha} = await (await api("/api/add-job",{title:"CAPTCHA fixture", company:"Test Fixture",applyUrl:"https://1.1.1.1/captcha"})).json();
-  const gated = await (await api("/api/autofill",{id:captcha.id,autoSubmit:true,confirmed:true})).json();
+  await approve(captcha);
+  const gated = await (await api("/api/autofill", auto(captcha))).json();
   assert.equal(gated.filled,0);
   assert.equal(gated.attempted,false);
   assert.equal(submissions,0);
-  const {job:eligible} = await (await api("/api/add-job",{title:"Complete fixture",company:"Test Fixture",applyUrl:"https://1.1.1.1/complete"})).json();
+  await approve(noCv);
+  const noAttachment = await (await api("/api/autofill", auto(noCv))).json();
+  assert.equal(noAttachment.attempted,false);
+  assert.match(noAttachment.blockedReason,/upload field/);
   await api("/api/autofill",{id:eligible.id,autoSubmit:true},403);
-  const submitted = await (await api("/api/autofill",{id:eligible.id,autoSubmit:true,confirmed:true})).json();
+  await approve(eligible);
+  await api("/api/tailor-pdf/approve", { id:eligible.id, fileName:pdfFor(eligible), revoke:true });
+  await api("/api/autofill", auto(eligible), 409);
+  await approve(eligible);
+  const replacement = await (await api("/api/tailor-pdf", {id:eligible.id})).json();
+  assert.notEqual(replacement.fileName,pdfFor(eligible));
+  await api("/api/autofill", auto(eligible), 409);
+  await api("/api/autofill", auto(eligible, replacement.fileName), 409);
+  const cvPath = path.join(helpers.TAILORED_DIR,replacement.fileName);
+  const expectedCv = await readFile(cvPath);
+  await approve(eligible, replacement.fileName);
+  await writeFile(cvPath,Buffer.concat([expectedCv, Buffer.from("synthetic tamper")]));
+  await api("/api/autofill", auto(eligible, replacement.fileName), 409);
+  await writeFile(cvPath,expectedCv);
+  assert.equal(submissions,0);
+  const submitted = await (await api("/api/autofill", auto(eligible, replacement.fileName))).json();
   assert.equal(submitted.submitted,true,JSON.stringify(submitted));
+  assert.equal(submitted.uploaded,true);
   assert.equal(submissions,1);
   assert.equal(helpers.loadTracker().find(item=>item.id===eligible.id).status,"Awaiting Response");
   await api("/api/autofill",{id:eligible.id,autoSubmit:true,confirmed:true},409);
@@ -168,7 +213,7 @@ try {
   await api("/api/status",{id:job.id,status:"Interview",interviewAt:"2027-01-15T15:00:00Z"});
   assert.match(await (await api("/api/calendar-all.ics")).text(), /BEGIN:VEVENT/);
   assert.deepEqual(browserErrors,[]);
-  console.log("Fresh dashboard, India discovery, review-only prefill, opt-in auto-apply, Greenhouse and Ashby handoff, manual job boards, challenge holds, email preview, PDF and calendar smoke passed.");
+  console.log("Fresh dashboard, India discovery, batch CV approval, exact CV upload, review-only prefill, opt-in auto-apply, Greenhouse and Ashby handoff, challenge holds, email preview, PDF and calendar smoke passed.");
 } finally {
   if (browser) await browser.close();
   if (child?.exitCode === null && child.signalCode === null) {

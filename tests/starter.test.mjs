@@ -217,7 +217,8 @@ test("buildFollowUpDraft, daysSince, and buildTailoredCvHtml work safely", () =>
       summary: "Finance analyst focused on forecasting and budgeting.",
       recentProjectOrAchievement: "Automated monthly variance reporting.",
     },
-    experience: [{ role: "Analyst", company: "Oak Co", dates: "2023–2026", bullets: ["Built cash-flow dashboards"] }],
+    experience: [{ role: "Analyst", company: "Oak Co", dates: "2023–2026",
+      bullets: ["Built cash-flow dashboards", "Led reporting reviews"] }],
   };
   const job = {
     company: "Riverbank",
@@ -235,6 +236,9 @@ test("buildFollowUpDraft, daysSince, and buildTailoredCvHtml work safely", () =>
   assert.doesNotMatch(html, /Sam <Taylor>/);
   assert.match(html, /forecasting/);
   assert.match(html, /Built cash-flow dashboards/);
+  assert.ok(html.indexOf("Led reporting reviews") < html.indexOf("Built cash-flow dashboards"));
+  const otherRole = buildTailoredCvHtml({ ...job, description: "Maintain cash-flow dashboards" }, profile);
+  assert.ok(otherRole.indexOf("Built cash-flow dashboards") < otherRole.indexOf("Led reporting reviews"));
 
   const overridden = buildTailoredCvHtml(job, profile, null, {
     summary: "Tailored finance summary focused on forecasting.",

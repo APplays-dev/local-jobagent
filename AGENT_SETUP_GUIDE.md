@@ -30,7 +30,8 @@ See [job board support](./JOB_BOARD_SUPPORT.md) for Indeed, Naukri, Greenhouse, 
 
 1. Set target roles, search keywords, location, work authorisation, notice period, verified experience and the approved CV in My Profile. Put repeat questions with confirmed answers into Approved Screening Answers as an object keyed by the exact question label.
 2. Run Discovery. Open a result directly in your browser, or use Auto-Fill to prepare the application for review. The extension opens an Add Job form where you review a captured listing before saving.
-3. For an employer site where you have permission to automate, put its exact HTTPS origin in AUTO_APPLY_ORIGINS in .env.local and restart. Confirm Auto-Apply for the individual role. Unknown required answers, login, CAPTCHA, unsupported forms and ambiguous attachments require you to finish in Chrome. Treat missing confirmation as a possible submission and check the employer before retrying.
+3. In **Ready Queue**, shortlist up to 10 jobs and generate CVs from confirmed details in **My Profile**. Open and review the separate local PDF for each job, then click **Approve CV**. Generating a new version resets approval for that job.
+4. For an employer site where you have permission to automate, put its exact HTTPS origin in `AUTO_APPLY_ORIGINS` in `.env.local` and restart. Confirm **Auto-Apply** for each role. JobAgent checks the approved PDF and sends it only through a supported form with a clear CV upload field. Unknown required answers, login, CAPTCHA and unsupported forms require you to finish in Chrome. Check with the employer before retrying if confirmation is missing.
 
 ## Step 2: Copy-Paste Prompts
 

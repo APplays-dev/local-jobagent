@@ -4,7 +4,7 @@
  * @license MIT
  */
 import http from "node:http";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { webUrl } from "./web-safety.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -33,6 +33,7 @@ import {
   scoreJobMatch,
   buildFollowUpDraft,
   generateTailoredCvPdf,
+  openTailoredCvBrowser,
   generateInterviewPrep,
   listConfiguredAiProviders,
   resolveProviderOrder,
@@ -46,6 +47,7 @@ import {
   DEPRECATED_MODELS,
   CATALOG_VERIFIED_DATE,
 } from "./tailor.mjs";
+
 import { sendEmailApplication } from "./email-apply.mjs";
 import {
   syncCalendar,
@@ -60,6 +62,8 @@ const requestedHost = process.env.HOST || "127.0.0.1";
 const loopbackHosts = ["localhost", "127.0.0.1", "[::1]", "::1"];
 const HOST = loopbackHosts.includes(requestedHost) ? requestedHost.replace(/^\[|\]$/g,"") : process.env.JOBAGENT_CONTAINER === "1" ? "0.0.0.0" : "127.0.0.1";
 const PORT = Number(process.env.JOB_COPILOT_PORT || 4456);
+const CV_BATCH_LIMIT = 10;
+const activeCvJobs = new Set();
 let liveModelsCache = null;
 
 function renderAppHtml(nonce) {
@@ -200,6 +204,10 @@ const IMAP_PRESETS = {
   fastmail: { label:'Fastmail', host:'imap.fastmail.com', port:993, smtpHost:'smtp.fastmail.com', smtpPort:465, note:'Create an App Password with IMAP/SMTP access in Fastmail Settings.' }
 };
 let state = { jobs: [], profile: {}, config: {}, tab: 'applied', statusFilter: '', q: '', sort: 'newest', qSearch: '', qPortal: '', imapPreset: 'gmail', editingProfile: false, editingAi: false, expanded: {} };
+const cvShortlist = new Set();
+const cvBatchLimit = ${CV_BATCH_LIMIT};
+let cvBatchRunning = false;
+let cvBatchMessage = '';
 function safeLink(value) { try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : ''; } catch { return ''; } }
 function canAutoApply(j) { const url = safeLink(j.applyUrl); return url && !j.manualBoard && !j.hostedPortal && !j.browserApplyAttempt && state.config.autoApplyOrigins?.includes(new URL(url).origin); }
 function jobLink(j) { const url = safeLink(j.applyUrl); return url ? '<a class="link" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(j.title) + ' &#8599;</a>' : esc(j.title); }
@@ -329,9 +337,22 @@ function renderApplied() {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'})); a.download = 'applied_roles.csv'; a.click();
   };
 }
+function queueCvActions(job) {
+  const name = job.tailoredPdfFile;
+  if (!name) return canAutoApply(job) ? '<span class="meta">Generate and approve a CV for Auto-Apply</span>' : '';
+  const view = '<a class="btn" href="/api/cv/' + encodeURIComponent(name) + '" target="_blank" rel="noopener noreferrer">Open CV PDF &#8599;</a> ';
+  if (!job.tailoredPdfSha256) return view + '<span class="meta">Generate a new PDF to approve it</span>';
+  if (job.tailoredCvApproval?.fileName === name) {
+    return view + '<button class="btn" data-cv-approval="' + esc(job.id) + '" data-revoke="yes">Revoke CV approval</button> ' +
+      (canAutoApply(job) ? '<button class="btn" data-auto="' + esc(job.id) + '">Auto-Apply</button> ' : '');
+  }
+  return view + '<button class="btn" data-cv-approval="' + esc(job.id) + '">Approve CV</button> ';
+}
 function renderQueue() {
   const el = document.getElementById('tab-queue');
   const allReady = state.jobs.filter(j => j.status === 'Ready to Apply');
+  const readyIds = new Set(allReady.map(j => j.id));
+  for (const id of cvShortlist) if (!readyIds.has(id)) cvShortlist.delete(id);
   const portals = Array.from(new Set(allReady.map(j => String(j.portal || 'Portal').trim()))).sort();
   const q = allReady.filter(j => {
     if (state.qPortal && String(j.portal || 'Portal').trim() !== state.qPortal) return false;
@@ -352,10 +373,12 @@ function renderQueue() {
       '<select id="q-portal"><option value="">All Portals</option>' + portals.map(p => '<option value="' + esc(p) + '"' + (p === state.qPortal ? ' selected' : '') + '>' + esc(p) + '</option>').join('') + '</select>' +
       '<span class="toolbar-meta">' + q.length + ' ready</span>' +
     '</div>' +
+    '<div class="toolbar"><button class="btn solid" id="cv-batch"' + (cvBatchRunning || !cvShortlist.size ? ' disabled' : '') + '>Generate CVs (' + cvShortlist.size + '/' + cvBatchLimit + ')</button>' +
+    '<span class="toolbar-meta" role="status">' + esc(cvBatchMessage || 'Select shortlisted roles, then review and approve each PDF.') + '</span></div>' +
     '<div class="table-wrap"><table><thead><tr><th style="width:45%">Company &middot; Role</th><th style="width:25%">Location &middot; Portal</th><th style="width:30%">Actions</th></tr></thead><tbody>' +
-    (q.map(j => '<tr class="ar-row"><td class="lead"><strong>' + esc(j.company) + '</strong><span class="sep">&middot;</span>' + jobLink(j) + '<div class="meta">' + (j.matchScore ? 'Match: ' + esc(j.matchScore) + '%' : '') + srcBadge(j) + '</div></td>' +
+    (q.map(j => '<tr class="ar-row"><td class="lead"><label><input type="checkbox" data-cv-select="' + esc(j.id) + '" aria-label="Shortlist ' + esc(j.title + ' at ' + j.company) + '"' + (cvShortlist.has(j.id) ? ' checked' : '') + (cvBatchRunning || (!cvShortlist.has(j.id) && cvShortlist.size >= cvBatchLimit) ? ' disabled' : '') + '> Shortlist</label> <strong>' + esc(j.company) + '</strong><span class="sep">&middot;</span>' + jobLink(j) + '<div class="meta">' + (j.matchScore ? 'Match: ' + esc(j.matchScore) + '%' : '') + srcBadge(j) + '</div></td>' +
       '<td data-label="Location">' + esc(j.location || '-') + ' &middot; ' + esc(j.portal || 'Portal') + '</td>' +
-      '<td data-label="Actions"><div style="display:flex;gap:6px;flex-wrap:wrap">' + (j.manualBoard ? '<span class="meta">Apply on job board</span> ' : '<button class="btn primary" data-fill="' + esc(j.id) + '">' + (j.hostedPortal ? 'Prepare in Chrome' : 'Auto-Fill') + '</button> ') + (canAutoApply(j) ? '<button class="btn" data-auto="' + esc(j.id) + '">Auto-Apply</button> ' : '') + (j.browserApplyAttempt ? '<span class="meta">Check previous submission</span> ' : '') + '<button class="btn" data-tailor="' + esc(j.id) + '">Cover Letter &amp; Email</button> <button class="btn" data-mark="' + esc(j.id) + '">Mark Applied</button> <button class="btn" data-del="' + esc(j.id) + '">Delete</button></div></td></tr>').join('') || '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:24px">No roles matching your filter. Set your keywords in My Profile and click Run Discovery, or use Add Job.</td></tr>') +
+      '<td data-label="Actions"><div style="display:flex;gap:6px;flex-wrap:wrap">' + (j.manualBoard ? '<span class="meta">Apply on job board</span> ' : '<button class="btn primary" data-fill="' + esc(j.id) + '">' + (j.hostedPortal ? 'Prepare in Chrome' : 'Auto-Fill') + '</button> ') + queueCvActions(j) + (j.browserApplyAttempt ? '<span class="meta">Check previous submission</span> ' : '') + '<button class="btn" data-tailor="' + esc(j.id) + '">Cover Letter &amp; Email</button> <button class="btn" data-mark="' + esc(j.id) + '">Mark Applied</button> <button class="btn" data-del="' + esc(j.id) + '">Delete</button></div></td></tr>').join('') || '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:24px">No roles matching your filter. Set your keywords in My Profile and click Run Discovery, or use Add Job.</td></tr>') +
     '</tbody></table></div>';
   el.querySelector('#q-search').oninput = e => {
     const pos = e.target.selectionStart;
@@ -939,17 +962,52 @@ document.addEventListener('click', async e => {
   const mk = e.target.closest('[data-mark]'); if (mk) { await post('/api/status', { id: mk.dataset.mark, status: 'Awaiting Response' }); load(); return; }
   const tl = e.target.closest('[data-tailor]'); if (tl) { const job = state.jobs.find(j => j.id === tl.dataset.tailor); if (!job) return; tl.textContent = 'Drafting...'; const d = await post('/api/tailor', { id: job.id }); tl.textContent = 'Cover Letter & Email'; if (d.ok) openTailorModal(job, d, false); else alert(d.error || 'Could not draft'); return; }
   const fu = e.target.closest('[data-followup]'); if (fu) { const job = state.jobs.find(j => j.id === fu.dataset.followup); if (!job) return; const d = await post('/api/followup-draft', { id: job.id }); if (d.ok) openTailorModal(job, d, true); return; }
+  if (e.target.id === 'cv-batch') {
+    if (cvBatchRunning || !cvShortlist.size) return;
+    cvBatchRunning = true;
+    cvBatchMessage = 'Generating CVs. Keep this dashboard open.';
+    renderQueue();
+    try {
+      const response = await post('/api/tailor-pdf/batch', { ids: [...cvShortlist] });
+      if (!response.ok) { cvBatchMessage = response.error || 'Could not generate the batch.'; return; }
+      const failures = response.results.filter(item => !item.ok);
+      for (const item of response.results) if (item.ok) cvShortlist.delete(item.id);
+      cvBatchMessage = (response.results.length - failures.length) + ' saved. ' +
+        (failures.length ? failures.map(item => (state.jobs.find(job => job.id === item.id)?.title || 'Job') + ' — ' + item.error).join(' | ') : 'Open each PDF before approving it.');
+      await load();
+    } catch {
+      cvBatchMessage = 'Could not finish the batch. Check the queue for saved PDFs.';
+    } finally {
+      cvBatchRunning = false;
+      renderQueue();
+    }
+    return;
+  }
+  const ca = e.target.closest('[data-cv-approval]');
+  if (ca) {
+    const job = state.jobs.find(j => j.id === ca.dataset.cvApproval);
+    if (!job) return;
+    const revoke = ca.dataset.revoke === 'yes';
+    if (!revoke && !confirm(['Have you reviewed this PDF and approved it for Auto-Apply?', job.tailoredPdfFile].join(String.fromCharCode(10)))) return;
+    ca.disabled = true;
+    try {
+      const result = await post('/api/tailor-pdf/approve', { id: job.id, fileName: job.tailoredPdfFile, revoke });
+      if (!result.ok) alert(result.error || 'Could not update approval.');
+      await load();
+    } finally { ca.disabled = false; }
+    return;
+  }
   const fl = e.target.closest('[data-fill], [data-auto]');
   if (fl) {
     const auto = Boolean(fl.dataset.auto);
     const job = state.jobs.find(j => j.id === (fl.dataset.auto || fl.dataset.fill));
     if (!job) return;
-    const attachment = auto && state.config.cvFound ? 'master' : 'none';
-    const details = auto ? ['Submit automatically if all required answers are verified?', job.title + ' at ' + job.company, safeLink(job.applyUrl), 'Attachment: ' + (attachment === 'master' ? state.profile.cv.masterFile : 'None')].join(String.fromCharCode(10)) : 'Open this application and fill known profile fields? Review the answers and CV in Chrome.';
+    const approvedFile = auto ? job.tailoredCvApproval?.fileName : undefined;
+    const details = auto ? ['Submit automatically if all required answers are verified?', job.title + ' at ' + job.company, safeLink(job.applyUrl), 'Approved CV: ' + approvedFile].join(String.fromCharCode(10)) : 'Open this application and fill known profile fields? Review the answers and CV in Chrome.';
     if (!confirm(details)) return;
     fl.disabled = true;
     try {
-      const result = await post('/api/autofill', { id: job.id, autoSubmit: auto, confirmed: auto, attachment });
+      const result = await post('/api/autofill', { id: job.id, autoSubmit: auto, confirmed: auto, approvedFile });
       if (!result.ok) { alert(result.error || 'Could not open the form.'); return; }
       alert([result.blockedReason || 'Review in Chrome.', 'Filled: ' + (result.filledFields.join(', ') || 'None'), 'Required fields to check: ' + (result.requiredFields.join(', ') || 'None detected')].join(String.fromCharCode(10)));
       await load();
@@ -958,6 +1016,14 @@ document.addEventListener('click', async e => {
   }
 });
 document.addEventListener('change', async e => {
+  if (e.target.dataset.cvSelect) {
+    if (e.target.checked) cvShortlist.add(e.target.dataset.cvSelect);
+    else cvShortlist.delete(e.target.dataset.cvSelect);
+    renderQueue();
+    const selected = [...document.querySelectorAll('[data-cv-select]')].find(input => input.dataset.cvSelect === e.target.dataset.cvSelect);
+    selected?.focus();
+    return;
+  }
   if (e.target.dataset && e.target.dataset.st) {
     await post('/api/status', { id: e.target.dataset.st, status: e.target.value });
     load();
@@ -980,6 +1046,53 @@ async function readJson(req) {
   const payload = size ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new SyntaxError("Expected a JSON object");
   return payload;
+}
+
+function readGeneratedCv(job, fileName) {
+  if (typeof fileName !== "string" || fileName !== job.tailoredPdfFile || !job.tailoredPdfSha256
+    || !/^[a-z0-9_-]+\.pdf$/i.test(fileName)) return null;
+  try {
+    const file = path.join(TAILORED_DIR, fileName);
+    const info = fs.lstatSync(file);
+    if (!info.isFile() || info.size > 12 * 1024 * 1024) return null;
+    const buffer = fs.readFileSync(file);
+    if (createHash("sha256").update(buffer).digest("hex") !== job.tailoredPdfSha256) return null;
+    return { name: fileName, mimeType: "application/pdf", buffer };
+  } catch {
+    return null;
+  }
+}
+
+async function saveTailoredCv(id, profile, readyOnly, sharedBrowser) {
+  const job = loadTracker().find(entry => entry.id === id);
+  const fail = (status, error) => ({ id, status, ok: false, error });
+  if (!job) return fail(404, "Job not found");
+  if (readyOnly && job.status !== "Ready to Apply") return fail(409, "The job is no longer in the Ready Queue.");
+  if (activeCvJobs.has(id)) return fail(409, "A PDF is already being generated for this job.");
+
+  activeCvJobs.add(id);
+  try {
+    const pdf = await generateTailoredCvPdf(job, profile, { sharedBrowser });
+    const jobs = loadTracker();
+    const current = jobs.find(entry => entry.id === id);
+    if (!current || (readyOnly && current.status !== "Ready to Apply")
+      || ["title", "company", "description", "applyUrl"].some(key => current[key] !== job[key])) {
+      fs.rmSync(pdf.outPath, { force: true });
+      return fail(409, "The job changed while generating the PDF. Refresh the queue and try again.");
+    }
+    current.tailoredPdfFile = pdf.fileName;
+    current.tailoredPdfSha256 = pdf.sha256;
+    delete current.tailoredCvApproval;
+    current.matchScore = pdf.match.score;
+    current.matchedKeywords = pdf.match.matched;
+    current.missingKeywords = pdf.match.missing;
+    saveTracker(jobs);
+    return { id, status: 200, ok: true, fileName: pdf.fileName, match: pdf.match, provider: pdf.provider, aiAttempts: pdf.aiAttempts, rejectedHallucinations: pdf.rejectedHallucinations };
+  } catch (error) {
+    return fail(500, error.message || "PDF generation failed");
+  } finally {
+    activeCvJobs.delete(id);
+  }
 }
 
 async function handleRequest(req, res) {
@@ -1169,25 +1282,45 @@ async function handleRequest(req, res) {
     fs.createReadStream(full).pipe(res);
     return;
   }
-  if (req.method === "POST" && url.pathname === "/api/tailor-pdf") {
-    try {
-      const b = await readJson(req);
-      const jobs = loadTracker();
-      const job = jobs.find((j) => j.id === b.id);
-      if (!job) return send(404, { ok: false, error: "Job not found" });
-      const profile = loadProfile();
-      const missing = missingApplicationFields(profile);
-      if (missing.length) return send(400, { ok: false, error: "Complete your application profile: " + missing.join(", ") });
-      const resPdf = await generateTailoredCvPdf(job, profile);
-      job.tailoredPdfFile = resPdf.fileName;
-      job.matchScore = resPdf.match.score;
-      job.matchedKeywords = resPdf.match.matched;
-      job.missingKeywords = resPdf.match.missing;
-      saveTracker(jobs);
-      return send(200, { ok: true, fileName: resPdf.fileName, match: resPdf.match, provider: resPdf.provider, aiAttempts: resPdf.aiAttempts, rejectedHallucinations: resPdf.rejectedHallucinations });
-    } catch (err) {
-      return send(500, { ok: false, error: err?.message || "PDF generation failed" });
+  if (req.method === "POST" && ["/api/tailor-pdf", "/api/tailor-pdf/batch"].includes(url.pathname)) {
+    const b = await readJson(req);
+    const batch = url.pathname.endsWith("/batch");
+    const ids = batch ? b.ids : [b.id];
+    if (!Array.isArray(ids) || !ids.length || ids.length > CV_BATCH_LIMIT
+      || ids.some(id => typeof id !== "string" || !id || id.length > 200)) {
+      return send(400, { ok: false, error: "Select between 1 and " + CV_BATCH_LIMIT + " jobs." });
     }
+    const profile = loadProfile();
+    const missing = missingApplicationFields(profile);
+    if (missing.length) return send(400, { ok: false, error: "Complete your application profile: " + missing.join(", ") });
+    const results = [];
+    let browser;
+    const sharedBrowser = batch ? () => browser ||= openTailoredCvBrowser() : undefined;
+    try {
+      for (const id of new Set(ids)) results.push(await saveTailoredCv(id, profile, batch, sharedBrowser));
+    } finally {
+      if (browser) await browser.then(instance => instance.close()).catch(() => {});
+    }
+    return batch ? send(200, { ok: true, results }) : send(results[0].status, results[0]);
+  }
+  if (req.method === "POST" && url.pathname === "/api/tailor-pdf/approve") {
+    const b = await readJson(req);
+    const jobs = loadTracker();
+    const job = jobs.find(entry => entry.id === b.id);
+    if (!job) return send(404, { ok: false, error: "Job not found" });
+    if (!b.fileName || b.fileName !== job.tailoredPdfFile) {
+      return send(409, { ok: false, error: "The current CV changed. Refresh the queue and review it again." });
+    }
+    if (b.revoke === true) {
+      delete job.tailoredCvApproval;
+    } else {
+      if (job.status !== "Ready to Apply" || !readGeneratedCv(job, b.fileName)) {
+        return send(409, { ok: false, error: "Generate and review a current tailored PDF for this Ready Queue job." });
+      }
+      job.tailoredCvApproval = { fileName: b.fileName, sha256: job.tailoredPdfSha256 };
+    }
+    saveTracker(jobs);
+    return send(200, { ok: true });
   }
   if (req.method === "POST" && url.pathname === "/api/prep") {
     try {
@@ -1365,14 +1498,20 @@ async function handleRequest(req, res) {
       if (autoSubmit && (b.confirmed !== true || !approvedApplyOrigins().includes(target.origin))) {
         return send(403,{ok:false,error:"Confirm this application and enable its origin in AUTO_APPLY_ORIGINS first."});
       }
-      const attachment = autoSubmit && b.attachment === "master" ? "master" : "none";
+      if (autoSubmit && hostedApplication(target.href)) {
+        return send(403, { ok: false, error: "Prepare this hosted application in Chrome and submit it manually." });
+      }
       const priorAttempt = item => (item.id === job.id || item.applyUrl === job.applyUrl)
         && (item.browserApplyAttempt || item.appliedAt || APPLIED_STATUSES.includes(item.status));
       if (autoSubmit && jobs.some(priorAttempt)) return send(409,{ok:false,error:"A previous application or submission attempt is already recorded."});
-      const result = await autofillJobInBrowser(job, { autoSubmit, attachment, beforeSubmit() {
+      const hasApproval = entry => entry?.status === "Ready to Apply" && b.approvedFile === entry.tailoredPdfFile
+        && entry.tailoredCvApproval?.fileName === b.approvedFile && entry.tailoredCvApproval?.sha256 === entry.tailoredPdfSha256;
+      const approvedCv = autoSubmit && hasApproval(job) ? readGeneratedCv(job, b.approvedFile) : null;
+      if (autoSubmit && !approvedCv) return send(409, { ok: false, error: "Generate and approve the current tailored CV for this job before using Auto-Apply." });
+      const result = await autofillJobInBrowser(job, { autoSubmit, approvedCv, beforeSubmit() {
         const current = loadTracker();
         const entry = current.find(item => item.id === job.id && item.applyUrl === job.applyUrl);
-        if (!entry || entry.status !== "Ready to Apply" || current.some(priorAttempt)) return false;
+        if (!hasApproval(entry) || entry.tailoredPdfSha256 !== job.tailoredPdfSha256 || current.some(priorAttempt)) return false;
         entry.browserApplyAttempt = new Date().toISOString();
         saveTracker(current);
         return true;
