@@ -185,6 +185,8 @@ export async function syncGoogleCalendar(jobs, { env = process.env, dryRun = fal
       if (r.ok || r.status === 404 || r.status === 410) {
         delete job.googleEventId;
         deleted += 1;
+      } else {
+        throw new Error(`Google Calendar DELETE HTTP ${r.status}`);
       }
       continue;
     }
@@ -246,6 +248,8 @@ export async function syncCalDav(jobs, { env = process.env, dryRun = false, fetc
       if (r.ok || r.status === 404 || r.status === 410) {
         delete job.caldavSynced;
         deleted += 1;
+      } else {
+        throw new Error(`CalDAV DELETE HTTP ${r.status}`);
       }
       continue;
     }
@@ -268,6 +272,8 @@ export async function syncCalDav(jobs, { env = process.env, dryRun = false, fetc
   return { provider: "caldav", ok: true, dryRun, upserted, deleted, planned };
 }
 
+let calendarWriteActive = false;
+
 export async function syncCalendar({ dryRun = false, env = process.env, jobs = null, fetchImpl = fetch } = {}) {
   loadEnvLocal();
   const cfg = getCalendarConfigStatus(env);
@@ -278,20 +284,46 @@ export async function syncCalendar({ dryRun = false, env = process.env, jobs = n
     };
   }
   const owned = !Array.isArray(jobs);
+  const writesTracker = owned && !dryRun;
+  if (writesTracker && calendarWriteActive) return { ok: false, error: "A calendar sync is already in progress." };
   const tracker = owned ? loadTracker() : jobs;
+  const syncFields = ["googleEventId", "caldavSynced"];
+  const original = writesTracker ? new Map(tracker.map(job => [job.id, { ...job }])) : null;
   const results = [];
-  if (cfg.googleConfigured) {
-    results.push(await syncGoogleCalendar(tracker, { env, dryRun, fetchImpl }));
+  if (writesTracker) calendarWriteActive = true;
+  try {
+    if (cfg.googleConfigured) {
+      results.push(await syncGoogleCalendar(tracker, { env, dryRun, fetchImpl }));
+    }
+    if (cfg.caldavConfigured) {
+      results.push(await syncCalDav(tracker, { env, dryRun, fetchImpl }));
+    }
+    return { ok: true, dryRun, results, syncedAt: new Date().toISOString() };
+  } finally {
+    if (writesTracker) {
+      calendarWriteActive = false;
+      const latest = loadTracker();
+      const synced = new Map(tracker.map(job => [job.id, job]));
+      let changed = false;
+      for (const job of latest) {
+        const before = original.get(job.id);
+        const after = synced.get(job.id);
+        if (!before || !after) continue;
+        for (const field of syncFields) {
+          if (before[field] === after[field] || job[field] !== before[field]) continue;
+          if (after[field] === undefined) delete job[field];
+          else job[field] = after[field];
+          changed = true;
+        }
+      }
+      if (changed) saveTracker(latest);
+    }
   }
-  if (cfg.caldavConfigured) {
-    results.push(await syncCalDav(tracker, { env, dryRun, fetchImpl }));
-  }
-  if (owned && !dryRun) saveTracker(tracker);
-  return { ok: true, dryRun, results, syncedAt: new Date().toISOString() };
 }
 
 export function getCalendarFeedJobs(jobs = []) {
-  return (jobs || []).filter((j) => ACTIVE_CAL_STATUSES.has(String(j?.status || "")) || Boolean(j?.interviewAt));
+  return (jobs || []).filter(job => shouldSyncJobToCalendar(job) !== "delete"
+    && (ACTIVE_CAL_STATUSES.has(String(job?.status || "")) || Boolean(job?.interviewAt)));
 }
 
 if (process.argv[1] === __filename) {

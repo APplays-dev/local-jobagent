@@ -43,6 +43,11 @@ function matchesFilters(item, keywords, excludes) {
   });
 }
 
+function postingDate(value) {
+  const date = value ? new Date(value) : null;
+  return date && Number.isFinite(date.getTime()) ? date.toISOString() : "";
+}
+
 async function fetchJson(url, headers = {}) {
   const res = await fetch(url, { headers: { "User-Agent": UA, ...headers }, signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -98,7 +103,7 @@ export function parseReedNextData(html = "", fallbackLocation = "United Kingdom"
       salary: sal,
       portal: "Reed",
       applyUrl,
-      postedAt: d.dateCreated ? new Date(d.dateCreated).toISOString() : new Date().toISOString(),
+      postedAt: postingDate(d.dateCreated),
       description: stripHtml(d.jobDescriptionSnippet || "").slice(0, 2000),
     };
   }).filter((x) => x.applyUrl && x.title);
@@ -185,7 +190,8 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
   const ukCity = extractUkCity(location);
   const ukEnabled = !indiaOnly && (Boolean(location) || String(env.ENABLE_UK_FEEDS).toLowerCase() === "true") && isUkSearch(location, env);
   const fallbackLocation = indiaOnly ? "" : location;
-  const maxPerRun = Math.max(5, Number(env.JOB_MAX_PER_RUN || 25));
+  const configuredLimit = Number(env.JOB_MAX_PER_RUN || 25);
+  const maxPerRun = Number.isFinite(configuredLimit) ? Math.max(5, Math.floor(configuredLimit)) : 25;
 
   if (!keywords.length) {
     return {
@@ -222,7 +228,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
           salary: (j.salary_min || j.salary_max) ? [j.salary_min, j.salary_max].filter(Boolean).map((n) => Math.round(n)).join(" - ") : "",
           portal: "Adzuna",
           applyUrl: j.redirect_url || "",
-          postedAt: j.created ? new Date(j.created).toISOString() : new Date().toISOString(),
+          postedAt: postingDate(j.created),
           description: stripHtml(j.description || "").slice(0, 2000),
         })).filter((x) => x.applyUrl);
         pushBucket(`Adzuna (${kw})`, items);
@@ -233,7 +239,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
   }
 
   // 2) Reed UK (official API if REED_API_KEY set; otherwise zero-key public Reed search — great for trades, warehouse, driving, retail, hospitality & care!)
-  if (env.REED_API_KEY) {
+  if (!indiaOnly && env.REED_API_KEY) {
     const auth = `Basic ${Buffer.from(`${env.REED_API_KEY}:`).toString("base64")}`;
     for (const kw of keywords.slice(0, 3)) {
       try {
@@ -246,7 +252,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
           salary: (j.minimumSalary || j.maximumSalary) ? [j.minimumSalary, j.maximumSalary].filter(Boolean).join(" - ") : "",
           portal: "Reed",
           applyUrl: j.jobUrl || "",
-          postedAt: j.date ? new Date(j.date).toISOString() : new Date().toISOString(),
+          postedAt: postingDate(j.date),
           description: stripHtml(j.jobDescription || "").slice(0, 2000),
         })).filter((x) => x.applyUrl);
         pushBucket(`Reed API (${kw})`, items);
@@ -309,7 +315,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
         location: j.candidate_required_location || "Remote",
         portal: "Remotive",
         applyUrl: j.url || "",
-        postedAt: j.publication_date ? new Date(j.publication_date).toISOString() : new Date().toISOString(),
+        postedAt: postingDate(j.publication_date),
         description: stripHtml(j.description || "").slice(0, 2000),
       }));
       pushBucket(`Remotive (${kw})`, items);
@@ -327,7 +333,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
       location: j.location || fallbackLocation,
       portal: "Arbeitnow",
       applyUrl: j.url || "",
-      postedAt: j.created_at ? new Date(j.created_at * 1000).toISOString() : new Date().toISOString(),
+      postedAt: postingDate(j.created_at * 1000),
       description: stripHtml(j.description || "").slice(0, 2000),
     }));
     pushBucket("Arbeitnow", items);
@@ -345,7 +351,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
       locationRestrictions: Array.isArray(j.locationRestrictions) ? j.locationRestrictions : [],
       portal: "Himalayas",
       applyUrl: j.applicationLink || j.guid || "",
-      postedAt: j.pubDate ? new Date(j.pubDate * 1000).toISOString() : new Date().toISOString(),
+      postedAt: postingDate(j.pubDate * 1000),
       description: stripHtml(j.description || j.excerpt || "").slice(0, 2000),
     }));
     pushBucket("Himalayas", items);
@@ -358,7 +364,10 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
     const type = String(board?.type || "").toLowerCase();
     const slug = String(board?.slug || "").trim();
     const name = String(board?.company || slug).trim();
-    if (!slug) continue;
+    if (!slug || !["greenhouse", "ashby", "lever"].includes(type)) {
+      sourceStatus.push({ source: "Employer boards", error: "Choose Greenhouse, Ashby, or Lever and enter a board slug." });
+      continue;
+    }
     try {
       if (type === "greenhouse") {
         const d = await fetchImpl(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(slug)}/jobs?content=true`);
@@ -368,7 +377,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
           location: j.location?.name || fallbackLocation,
           portal: "Greenhouse",
           applyUrl: j.absolute_url || "",
-          postedAt: j.updated_at ? new Date(j.updated_at).toISOString() : new Date().toISOString(),
+          postedAt: postingDate(j.updated_at),
           description: stripHtml(j.content || "").slice(0, 2000),
         }));
         pushBucket(`Greenhouse:${slug}`, items);
@@ -380,7 +389,7 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
           location: j.location || fallbackLocation,
           portal: "Ashby",
           applyUrl: j.applyUrl || j.jobUrl || "",
-          postedAt: j.publishedAt ? new Date(j.publishedAt).toISOString() : new Date().toISOString(),
+          postedAt: postingDate(j.publishedAt),
           description: stripHtml(j.descriptionPlain || j.descriptionHtml || "").slice(0, 2000),
         }));
         pushBucket(`Ashby:${slug}`, items);
@@ -391,8 +400,8 @@ export async function discoverJobs({ fetchImpl = fetchJson, fetchTextImpl = fetc
           title: j.text || "Untitled",
           location: j.categories?.location || fallbackLocation,
           portal: "Lever",
-          applyUrl: j.hostedUrl || j.applyUrl || "",
-          postedAt: j.createdAt ? new Date(j.createdAt).toISOString() : new Date().toISOString(),
+          applyUrl: j.applyUrl || j.hostedUrl || "",
+          postedAt: postingDate(j.createdAt),
           description: stripHtml(j.descriptionPlain || j.description || "").slice(0, 2000),
         }));
         pushBucket(`Lever:${slug}`, items);

@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import tls from "node:tls";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
   appendSentLog,
@@ -31,7 +32,12 @@ function wrapBase64(buf) {
   return buf.toString("base64").replace(/.{1,76}/g, "$&\r\n").trim();
 }
 
-export function buildMimeEmail({ from, to, subject, body, attachmentPath, attachmentFilename }) {
+function readMailAttachment(file) {
+  if (fs.statSync(file).size > 12 * 1024 * 1024) throw new Error("The CV exceeds 12 MB.");
+  return fs.readFileSync(file);
+}
+
+export function buildMimeEmail({ from, to, subject, body, attachmentPath, attachmentFilename, attachmentBytes }) {
   const boundary = `=_jc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
   const safeFrom = String(from || "").replace(/[\r\n]+/g, "").trim();
   const safeTo = String(to || "").replace(/[\r\n]+/g, "").trim();
@@ -49,12 +55,11 @@ export function buildMimeEmail({ from, to, subject, body, attachmentPath, attach
     wrapBase64(Buffer.from(String(body || ""), "utf8")),
   ].join("\r\n");
 
-  if (!attachmentPath || !fs.existsSync(attachmentPath)) {
+  if (!attachmentPath || (!attachmentBytes && !fs.existsSync(attachmentPath))) {
     return `${headers.join("\r\n")}\r\n${textPart}\r\n`;
   }
 
-  if (fs.statSync(attachmentPath).size > 12 * 1024 * 1024) throw new Error("The CV exceeds 12 MB.");
-  const fileBuf = fs.readFileSync(attachmentPath);
+  const fileBuf = attachmentBytes || readMailAttachment(attachmentPath);
   const mimeType = /\.docx$/i.test(attachmentPath) ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/pdf";
   const safeName = String(attachmentFilename || path.basename(attachmentPath)).replace(/["\r\n]/g, "_");
   const attachPart = [
@@ -96,7 +101,7 @@ function sendRawSmtp({ host, port, user, pass, from, to, mimeMessage }) {
     const flush = () => {
       if (!waitResolve) return;
       const lines = buf.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
+      for (let i = 0; i < lines.length - 1; i++) {
         const l = lines[i];
         if (/^\d{3} /.test(l)) {
           const reply = lines.slice(0, i + 1).join("\n");
@@ -128,6 +133,7 @@ function sendRawSmtp({ host, port, user, pass, from, to, mimeMessage }) {
     });
     sock.on("timeout", () => fail(new Error("SMTP connection timed out")));
     sock.on("error", fail);
+    sock.once("close", () => fail(new Error("SMTP connection closed before acceptance. Check Sent before retrying.")));
 
     const expect = async (command, expectedPrefix) => {
       if (command !== null) sock.write(`${command}\r\n`);
@@ -159,7 +165,7 @@ function sendRawSmtp({ host, port, user, pass, from, to, mimeMessage }) {
   });
 }
 
-export async function sendEmailApplication({ jobId, to, subject, body, attachCv = true, attachment = "preferred", dryRun = false, confirmed = false, reviewedAttachment }) {
+export async function sendEmailApplication({ jobId, to, subject, body, attachCv = true, attachment = "preferred", dryRun = false, confirmed = false, reviewedAttachment, reviewedCvDigest, followUp = false }) {
   loadEnvLocal();
   const user = process.env.SMTP_USER || process.env.GMAIL_USER || "";
   const pass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || "";
@@ -179,7 +185,8 @@ export async function sendEmailApplication({ jobId, to, subject, body, attachCv 
   }
 
   const cutoff = Date.now() - 86400000;
-  const sentLast24h = loadSentLog().filter(
+  const sentLog = loadSentLog();
+  const sentLast24h = sentLog.filter(
     (e) => e.method === "email" && e.result === "accepted" && new Date(e.sentAt || 0).getTime() >= cutoff,
   ).length;
   if (!dryRun && sentLast24h >= dailyCap) {
@@ -191,12 +198,22 @@ export async function sendEmailApplication({ jobId, to, subject, body, attachCv 
   if (missing.length) throw new Error("Complete your application profile: " + missing.join(", "));
   const jobs = loadTracker();
   const job = jobId ? jobs.find((j) => j.id === jobId) : null;
-  const cvPath = attachCv ? getPreferredCvPath(job, profile, attachment) : null;
-  if (attachCv && !cvPath) throw new Error("The selected CV is unavailable. Add a master CV or generate a tailored PDF before sending.");
+  if (jobId && !job) throw new Error("Job not found.");
+  if (!dryRun && !followUp && job && job.status !== "Email Bounced" && sentLog.some(entry =>
+    entry.jobId === job.id && !entry.followUp && entry.method === "email" && entry.result === "accepted"
+    && entry.to?.toLowerCase() === recipient.toLowerCase())) {
+    throw new Error("An application to this recipient has already been sent for this job.");
+  }
+  const needsCv = attachCv && !followUp;
+  const cvPath = needsCv ? getPreferredCvPath(job, profile, attachment) : null;
+  if (needsCv && !cvPath) throw new Error("The selected CV is unavailable. Add a master CV or generate a tailored PDF before sending.");
   const extension = cvPath ? path.extname(cvPath) : "";
   const name = cvPath ? path.basename(profile?.cv?.uploadFilename || cvPath, path.extname(profile?.cv?.uploadFilename || cvPath)) : "";
   const uploadName = cvPath ? name.replace(/[\r\n"]/g, "_") + extension : null;
-  if (!dryRun && reviewedAttachment !== undefined && reviewedAttachment !== uploadName) {
+  const attachmentBytes = cvPath ? readMailAttachment(cvPath) : null;
+  const cvDigest = attachmentBytes ? createHash("sha256").update(attachmentBytes).digest("hex") : null;
+  if (!dryRun && ((reviewedAttachment !== undefined && reviewedAttachment !== uploadName)
+    || (reviewedCvDigest !== undefined && reviewedCvDigest !== cvDigest))) {
     throw new Error("The attachment changed after review. Preview the message again.");
   }
 
@@ -213,6 +230,7 @@ export async function sendEmailApplication({ jobId, to, subject, body, attachCv 
     body: finalBody,
     attachmentPath: cvPath,
     attachmentFilename: uploadName,
+    attachmentBytes,
   });
 
   if (dryRun) {
@@ -222,6 +240,7 @@ export async function sendEmailApplication({ jobId, to, subject, body, attachCv 
       to: recipient,
       subject: finalSubject,
       attachedCv: cvPath ? uploadName : null,
+      cvDigest,
       sizeBytes: Buffer.byteLength(mimeMessage, "utf8"),
     };
   }
@@ -241,18 +260,23 @@ export async function sendEmailApplication({ jobId, to, subject, body, attachCv 
     company: job?.company || "",
     title: job?.title || "",
     method: "email",
+    followUp,
     to: recipient,
     subject: finalSubject,
     attachment: cvPath ? uploadName : "",
     result: "accepted",
   });
 
-  if (job) {
-    job.status = "Awaiting Response";
-    job.appliedAt = new Date().toISOString();
-    job.appliedVia = `Direct Email (${recipient})`;
-    job.outcomeReason = "Application emailed — awaiting recruiter response";
-    saveTracker(jobs);
+  if (job && !followUp) {
+    const latest = loadTracker();
+    const saved = latest.find(entry => entry.id === job.id);
+    if (saved && saved.status === job.status && saved.appliedAt === job.appliedAt) {
+      saved.status = "Awaiting Response";
+      saved.appliedAt = new Date().toISOString();
+      saved.appliedVia = `Direct Email (${recipient})`;
+      saved.outcomeReason = "Application emailed — awaiting recruiter response";
+      saveTracker(latest);
+    }
   }
 
   return {

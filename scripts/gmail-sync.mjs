@@ -143,19 +143,22 @@ class SimpleImapClient {
       return;
     }
     if (!this.pending) return;
-    const text = this.buf.toString("latin1");
-    const re = new RegExp(`(?:^|\\r\\n)${this.pending.tag} (OK|NO|BAD)[^\\r\\n]*\\r\\n`, "m");
-    const m = text.match(re);
+    const re = new RegExp(`^${this.pending.tag} (OK|NO|BAD)\\b`);
+    let m;
+    for (const { line } of imapLines(this.buf)) {
+      m = line.match(re);
+      if (m) break;
+    }
     if (m) {
       const p = this.pending;
-      const out = this.buf.toString("utf8");
+      const out = p.raw ? this.buf : this.buf.toString("utf8");
       this.pending = null;
       this.buf = Buffer.alloc(0);
       if (m[1] === "OK") p.resolve(out);
-      else p.reject(new Error(`IMAP ${p.tag} ${m[1]}: ${m[0].trim()}`));
+      else p.reject(new Error(`IMAP command rejected (${m[1]}).`));
     }
   }
-  cmd(command, { timeoutMs = 45000 } = {}) {
+  cmd(command, { timeoutMs = 45000, raw = false } = {}) {
     return new Promise((resolve, reject) => {
       this.tagNum += 1;
       const tag = `A${String(this.tagNum).padStart(4, "0")}`;
@@ -168,6 +171,7 @@ class SimpleImapClient {
       this.buf = Buffer.alloc(0);
       this.pending = {
         tag,
+        raw,
         resolve: (val) => { clearTimeout(timer); resolve(val); },
         reject: (err) => { clearTimeout(timer); reject(err); },
       };
@@ -180,27 +184,34 @@ class SimpleImapClient {
   }
 }
 
-function parseImapBlocks(raw = "") {
-  const results = [];
+function* imapLines(raw) {
   let pos = 0;
-  while (true) {
-    const start = raw.indexOf("* ", pos);
-    if (start === -1) break;
-    const fetchLineEnd = raw.indexOf("\r\n", start);
-    if (fetchLineEnd === -1) break;
-    const line = raw.slice(start, fetchLineEnd);
-    const fm = line.match(/^\* \d+ FETCH \((.*)\{(\d+)\}$/);
-    const uidM = line.match(/UID (\d+)/);
-    if (!fm) { pos = fetchLineEnd + 2; continue; }
-    const litStart = fetchLineEnd + 2;
-    let nextStar = raw.indexOf("\r\n* ", litStart);
-    let nextTag = raw.indexOf("\r\nA", litStart);
-    let end = raw.length;
-    if (nextStar !== -1 && nextStar < end) end = nextStar;
-    if (nextTag !== -1 && nextTag < end) end = nextTag;
-    const payload = raw.slice(litStart, end).replace(/\)\s*$/, "");
-    results.push({ uid: uidM ? Number(uidM[1]) : 0, payload });
+  while (pos < raw.length) {
+    const end = raw.indexOf("\r\n", pos);
+    if (end === -1) return;
+    const line = raw.subarray(pos, end).toString("utf8");
     pos = end + 2;
+    const marker = line.match(/\{(\d+)\}$/);
+    const bytes = marker ? Number(marker[1]) : 0;
+    if (bytes > raw.length - pos) return;
+    yield { line, literal: marker ? raw.subarray(pos, pos + bytes) : null };
+    pos += bytes;
+  }
+}
+
+function parseImapBlocks(raw) {
+  const results = [];
+  let fetchResponse;
+  for (const { line, literal } of imapLines(raw)) {
+    if (/^\* \d+ FETCH \(/.test(line)) fetchResponse = { uid: 0, payload: "" };
+    if (!fetchResponse) continue;
+    const uid = line.match(/\bUID (\d+)\b/);
+    if (uid) fetchResponse.uid = Number(uid[1]);
+    if (literal) fetchResponse.payload = literal.toString("utf8");
+    if (!literal && line.endsWith(")")) {
+      if (fetchResponse.uid && fetchResponse.payload) results.push(fetchResponse);
+      fetchResponse = undefined;
+    }
   }
   return results;
 }
@@ -466,11 +477,15 @@ export async function syncEmailOutcomes({ dryRun = false, sinceDate } = {}) {
   }
   const effectiveSince = sinceDate || process.env.GMAIL_SYNC_SINCE || defaultSinceDate(90);
   if (!user || !pass) return { ok: false, error: "Set GMAIL_USER and GMAIL_APP_PASSWORD in .env.local first." };
+  if (!/^\d{1,2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{4}$/i.test(effectiveSince)) {
+    throw new Error("Use an IMAP start date such as 01-Jan-2026.");
+  }
 
   const jobs = loadTracker();
   const sentLog = loadSentLog();
   const sentByJobId = new Map();
   for (const e of sentLog) {
+    if (e.followUp) continue;
     if (e.jobId && (!sentByJobId.has(e.jobId) || new Date(e.sentAt) > new Date(sentByJobId.get(e.jobId).sentAt))) {
       sentByJobId.set(e.jobId, e);
     }
@@ -481,8 +496,12 @@ export async function syncEmailOutcomes({ dryRun = false, sinceDate } = {}) {
   try {
     await client.connect();
     if (/[\r\n\0]/.test(user + pass)) throw new Error("IMAP credentials contain an invalid character.");
-    await client.cmd(`LOGIN "${user.replace(/"/g, '\\"')}" "${pass.replace(/"/g, '\\"')}"`);
-    await client.cmd('SELECT "[Gmail]/All Mail"').catch(() => client.cmd('SELECT "INBOX"'));
+    const quote = value => value.replace(/[\\"]/g, "\\$&");
+    await client.cmd(`LOGIN "${quote(user)}" "${quote(pass)}"`);
+    const gmail = /(?:^|\.)gmail\.com$/i.test(imapHost);
+    const mailboxMode = dryRun ? "EXAMINE" : "SELECT";
+    if (gmail) await client.cmd(`${mailboxMode} "[Gmail]/All Mail"`).catch(() => client.cmd(`${mailboxMode} "INBOX"`));
+    else await client.cmd(`${mailboxMode} "INBOX"`);
     const searchRes = await client.cmd(`UID SEARCH SINCE ${effectiveSince}`, { timeoutMs: 30000 });
     const uidLine = searchRes.split(/\r?\n/).find((l) => l.startsWith("* SEARCH")) || "";
     const allUids = uidLine.replace("* SEARCH", "").trim().split(/\s+/).filter((x) => /^\d+$/.test(x));
@@ -490,31 +509,27 @@ export async function syncEmailOutcomes({ dryRun = false, sinceDate } = {}) {
     const headers = [];
     for (let i = 0; i < allUids.length; i += 60) {
       const batch = allUids.slice(i, i + 60).join(",");
-      try {
-        const res = await client.cmd(`UID FETCH ${batch} (UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)])`);
-        for (const blk of parseImapBlocks(res)) {
-          const hdr = parseHeaders(blk.payload);
-          if (!hdr.from && !hdr.subject) continue;
-          if (hdr.from && hdr.from.toLowerCase().includes(user.toLowerCase())) continue;
-          headers.push({ uid: blk.uid, ...hdr });
-        }
-      } catch {}
+      const res = await client.cmd(`UID FETCH ${batch} (UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)])`, { raw: true });
+      for (const blk of parseImapBlocks(res)) {
+        const hdr = parseHeaders(blk.payload);
+        if (!hdr.from && !hdr.subject) continue;
+        if (hdr.from && hdr.from.toLowerCase().includes(user.toLowerCase())) continue;
+        headers.push({ uid: blk.uid, ...hdr });
+      }
     }
     const candidates = headers.filter((h) => /application|applied|interview|assessment|offer|candidate|candidacy|recruiting|talent|hiring|careers|unfortunately|update|status|thank you|thanks for|linkedin|indeed|reed|totaljobs|cv-library|cwjobs|caterer|gumtree|jooble|adzuna|monster|nhs\.uk|trac\.jobs|glassdoor|ziprecruiter|wellfound|greenhouse|ashby|lever|workday|workable|smartrecruiters|bamboohr|teamtailor|pinpoint|dover|icims|jobvite|recruitee|breezy|ceipal|successfactors|taleo|rippling|jazzhr|comeet|broadbean|undeliverable|delivery status|mailer-daemon|postmaster|leider|absage|malheureusement|lamentablemente|helaas|infelizmente/i.test(`${h.from} ${h.subject}`));
     const bodyMap = new Map();
     const rawMap = new Map();
     for (let i = 0; i < candidates.length; i += 20) {
       const batch = candidates.slice(i, i + 20).map((x) => x.uid).join(",");
-      try {
-        const res = await client.cmd(`UID FETCH ${batch} (UID BODY.PEEK[TEXT]<0.16000>)`);
-        for (const blk of parseImapBlocks(res)) {
-          rawMap.set(blk.uid, blk.payload || "");
-          bodyMap.set(blk.uid, extractBodyText(blk.payload));
-        }
-      } catch {}
+      const res = await client.cmd(`UID FETCH ${batch} (UID BODY.PEEK[TEXT]<0.16000>)`, { raw: true });
+      for (const blk of parseImapBlocks(res)) {
+        rawMap.set(blk.uid, blk.payload || "");
+        bodyMap.set(blk.uid, extractBodyText(blk.payload));
+      }
     }
 
-    const RANK = { Confirmation: 1, "Awaiting Response": 1, Assessment: 3, Interview: 4, "Closed / On Hold": 5, "Not Selected": 5, Bounce: 5, "Interview Lost": 6, Offer: 7 };
+    const RANK = { Confirmation: 1, "Awaiting Response": 1, Assessment: 3, Interview: 4, "Closed / On Hold": 5, "Not Selected": 5, "Email Bounced": 5, "Interview Lost": 6, Offer: 7 };
     const bestByJobId = new Map();
     const msgs = candidates.map((h) => ({
       uid: h.uid,
@@ -562,28 +577,30 @@ export async function syncEmailOutcomes({ dryRun = false, sinceDate } = {}) {
     }
 
     const labeled = { linkedin: 0, actionNeeded: 0 };
-    if (!dryRun && host.includes("gmail")) {
+    if (!dryRun && gmail) {
       if (labelLinkedIn && linkedInUids.length) {
         await client.cmd('CREATE "LinkedIn"').catch(() => {});
         for (let i = 0; i < linkedInUids.length; i += 25) {
-          const b = linkedInUids.slice(i, i + 25).join(",");
-          await client.cmd(`UID STORE ${b} +X-GM-LABELS ("LinkedIn")`).catch(() => {});
-          await client.cmd(`UID STORE ${b} -X-GM-LABELS (\\Inbox)`).catch(() => {});
+          const batch = linkedInUids.slice(i, i + 25);
+          const applied = await client.cmd(`UID STORE ${batch.join(",")} +X-GM-LABELS ("LinkedIn")`).then(() => true, () => false);
+          if (!applied) continue;
+          labeled.linkedin += batch.length;
+          await client.cmd(`UID STORE ${batch.join(",")} -X-GM-LABELS (\\Inbox)`).catch(() => {});
         }
-        labeled.linkedin = linkedInUids.length;
       }
       if (labelAction && actionUids.length) {
         await client.cmd('CREATE "Job Action Needed"').catch(() => {});
         for (let i = 0; i < actionUids.length; i += 25) {
-          const b = actionUids.slice(i, i + 25).join(",");
-          await client.cmd(`UID STORE ${b} +X-GM-LABELS ("Job Action Needed")`).catch(() => {});
+          const batch = actionUids.slice(i, i + 25);
+          const applied = await client.cmd(`UID STORE ${batch.join(",")} +X-GM-LABELS ("Job Action Needed")`).then(() => true, () => false);
+          if (applied) labeled.actionNeeded += batch.length;
         }
-        labeled.actionNeeded = actionUids.length;
       }
     }
 
     const summaryCounts = { "Awaiting Response": 0, Interview: 0, Assessment: 0, Offer: 0, "Interview Lost": 0, "Not Selected": 0, "Closed / On Hold": 0, "Email Bounced": 0 };
-    for (const j of jobs) {
+    const latest = dryRun ? jobs : loadTracker();
+    for (const j of latest) {
       const ev = bestByJobId.get(j.id);
       const isApplied = APPLIED_STATUSES.includes(j.status) || Boolean(j.appliedAt) || sentByJobId.has(j.id);
       if (!isApplied) {
@@ -639,7 +656,7 @@ export async function syncEmailOutcomes({ dryRun = false, sinceDate } = {}) {
       summaryCounts,
     };
     if (!dryRun) {
-      saveTracker(jobs);
+      saveTracker(latest);
       fs.writeFileSync(OUTCOME_REPORT_FILE, JSON.stringify(report, null, 2), "utf8");
     }
     return report;

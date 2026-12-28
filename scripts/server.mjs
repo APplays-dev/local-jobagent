@@ -600,13 +600,13 @@ function openTailorModal(job, draft, isFollowUp = false) {
     const subject = card.querySelector('#m-subj').value.trim();
     const body = card.querySelector('#m-body').value.trim();
     if (!to || !subject || !body) { alert('Enter a recipient, subject and message first.'); return; }
-    const request = { jobId: job.id, to, subject, body, attachCv: !isFollowUp, attachment: card.querySelector('#m-attachment')?.value || 'master' };
+    const request = { jobId: job.id, to, subject, body, followUp: isFollowUp, attachment: card.querySelector('#m-attachment')?.value || 'master' };
     sendButton.disabled = true;
     try {
       const preview = await post('/api/email-apply', { ...request, dryRun: true });
       if (!preview.ok) { alert(preview.error || 'Could not prepare email.'); return; }
       if (!confirm(['Send to ' + preview.to + '?', 'Subject: ' + preview.subject, 'Attachment: ' + (preview.attachedCv || 'None'), '', 'Review the draft before confirming.'].join(String.fromCharCode(10)))) return;
-      const result = await post('/api/email-apply', { ...request, confirmed: true, reviewedAttachment: preview.attachedCv });
+      const result = await post('/api/email-apply', { ...request, confirmed: true, reviewedAttachment: preview.attachedCv, reviewedCvDigest: preview.cvDigest });
       if (result.ok) { alert('Sent to ' + to + '!'); closeModal(); load(); }
       else alert(result.error || 'Could not send email.');
     } finally { sendButton.disabled = false; }
@@ -1341,7 +1341,9 @@ async function handleRequest(req, res) {
   if (req.method === "POST" && url.pathname === "/api/email-apply") {
     try {
       const b = await readJson(req);
-      return send(200, await sendEmailApplication({ jobId: b.jobId, to: b.to, subject: b.subject, body: b.body, attachCv: b.attachCv !== false, attachment: b.attachment, dryRun: b.dryRun === true, confirmed: b.confirmed === true, reviewedAttachment: b.reviewedAttachment }));
+      return send(200, await sendEmailApplication({ jobId: b.jobId, to: b.to, subject: b.subject, body: b.body,
+        attachCv: b.attachCv !== false, attachment: b.attachment, dryRun: b.dryRun === true, confirmed: b.confirmed === true,
+        reviewedAttachment: b.reviewedAttachment, reviewedCvDigest: b.reviewedCvDigest, followUp: b.followUp === true }));
     } catch (err) {
       return send(400, { ok: false, error: err?.message || "Could not send email" });
     }

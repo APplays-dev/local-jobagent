@@ -178,6 +178,8 @@ See the [job board support list](./JOB_BOARD_SUPPORT.md) for permitted discovery
 | `npm run sync-calendar` | Sync Interviews, Assessments, Offers & Follow-Ups to Google Calendar / CalDAV |
 | `npm run sync-calendar:dry` | Preview Calendar Sync changes without modifying your calendar |
 
+Email application previews include the selected CV version. If the file changes before you confirm, preview the application again. Use **Draft Follow-Up** in Applied Roles for a separate message about an existing application. IMAP dry runs open the mailbox read-only. See the calendar guide for provider setup and permissions.
+
 ---
 
 ## Troubleshooting
