@@ -707,7 +707,7 @@ test("classifyHiringSource distinguishes agencies from direct employers and adju
 
 test("detectActionNeeded flags assessments, scheduling, and reply requests while ignoring boilerplate and rejections", () => {
   const assess = detectActionNeeded(
-    "Next step with PE Insights",
+    "Next step with Acme Insights",
     "Thank you for completing FirstMind! Please complete your step 2 cognitive assessment by Friday.",
     "talent@example.org",
   );

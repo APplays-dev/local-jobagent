@@ -1,6 +1,6 @@
 # Build Your Own Portfolio Website (No Chatbot, Original Design)
 
-Use this guide to build a **clean, fast, original personal portfolio website** for **any profession** (software, data, product, design, finance, healthcare, marketing, engineering, operations, education, etc.) — completely separate from the Job Copilot server and with **no AI chatbot, no voice widget, and no backend API required**.
+Use this guide to build a **clean, fast, original personal portfolio website** for **any profession** (software, data, product, design, finance, healthcare, marketing, engineering, operations, education, etc.) — completely separate from the Local JobAgent server and with **no AI chatbot, no voice widget, and no backend API required**.
 
 ## Visual Direction (Intentionally Different From a Dark 3D Portfolio)
 Choose a crisp, timeless, **light-first editorial layout** — calm, scannable, and easy for recruiters to read in 15 seconds:
@@ -35,7 +35,7 @@ Choose a crisp, timeless, **light-first editorial layout** — calm, scannable, 
 5. Run locally (`npm run dev`), check **desktop (1440px)**, **tablet (768px)**, and **mobile (390px)** for zero horizontal scrolling and readable contrast.
 6. Verify every link (`mailto:`, LinkedIn, `Download CV` PDF, case study links).
 7. Push to GitHub and deploy free on **Vercel** or **Netlify**.
-8. Copy your live portfolio URL into `config/profile.json` (`links.portfolio`) so the Job Copilot Playwright autofill inserts it automatically on job portals.
+8. Copy your live portfolio URL into `config/profile.json` (`links.portfolio`) so the Local JobAgent Playwright autofill inserts it automatically on job portals.
 
 ## Copy-Paste Prompt for Any AI Coding Assistant
 ```text
