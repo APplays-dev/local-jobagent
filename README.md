@@ -159,7 +159,8 @@ See the [job board support list](./JOB_BOARD_SUPPORT.md) for permitted discovery
 - For Naukri, Foundit, Shine, Apna, Internshala, LinkedIn India and Indeed India, use **Add Job** or try the Save Job extension. These boards have no native discovery connector in this release. Use the original job page to apply. Board-specific prefill has not been verified.
 - In **My Profile**, enter confirmed employment and education. In **Ready Queue**, select up to 10 shortlisted roles and click **Generate CVs**. JobAgent prioritizes relevant profile facts and saves a separate local PDF for each vacancy. Paste the job description when adding a role for more precise tailoring.
 - Click **Open CV PDF** and review the file, then click **Approve CV** for the vacancy. Every regenerated PDF needs a new approval. Use **Revoke CV approval** to withdraw it. You can still choose the original CV separately when previewing an email application.
-- **Auto-Fill** prepares a visible form. **Auto-Apply** requires the exact HTTPS origin of a permitted employer site in `AUTO_APPLY_ORIGINS`, the approved CV for that vacancy, and your confirmation to submit. Finish in Chrome when there is a CAPTCHA, login, unknown required answer, unsupported CV upload or uncertain receipt. See the agent guide for initial setup.
+- **Auto-Fill** enters verified answers, attaches the vacancy’s approved PDF when it finds a clear résumé field on a compatible employer form, and leaves submission to you. Complete CAPTCHA, sign-in, unknown answers, and unsupported uploads in the browser. Hosted Greenhouse and Ashby pages still use manual CV upload.
+- **Auto-Apply** requires the exact HTTPS origin of a permitted employer site in `AUTO_APPLY_ORIGINS`, the approved CV for that vacancy, and your confirmation to submit. Check the employer before retrying if the receipt is missing. See the agent guide for initial setup.
 
 ---
 

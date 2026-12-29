@@ -43,7 +43,7 @@ async function inspectPage(page) {
   }));
 }
 
-function applicationValue(label, field, profile, job, autoSubmit) {
+function applicationValue(label, field, profile, job) {
   const key = String(field).toLowerCase().replace(/[^a-z0-9]+/g,"");
   const normalize = value => value.toLowerCase().trim().replace(/\s*\*$/,"").replace(/\s+/g," ");
   const text = normalize(label);
@@ -60,11 +60,11 @@ function applicationValue(label, field, profile, job, autoSubmit) {
   if (["portfolio","portfoliourl","website"].includes(key)) return webUrl(profile.links?.portfolio)?.href;
   const exact = Object.entries(profile.answers?.screening || {}).find(([question]) => normalize(question) === text)?.[1];
   if (typeof exact === "string" && exact.trim()) return exact;
-  if (autoSubmit && !/^(?:current ctc|expected ctc|notice period|what is your notice period\?)$/.test(text)) return "";
+  if (!/^(?:current ctc|expected ctc|notice period|what is your notice period\?)$/.test(text)) return "";
   return pickAnswerForQuestion(label, job, profile);
 }
 
-export async function autofillJobInBrowser(job, { approvedCv, autoSubmit = false, beforeSubmit } = {}) {
+export async function autofillJobInBrowser(job, { approvedCv, autoSubmit = false, beforeAttach, beforeSubmit } = {}) {
   const portal = hostedApplication(job?.applyUrl);
   const url = portal?.url || webUrl(job?.applyUrl,{httpsOnly:true});
   if (!url || url.port) throw new Error("Use a public HTTPS application URL, or open the job manually.");
@@ -125,7 +125,7 @@ export async function autofillJobInBrowser(job, { approvedCv, autoSubmit = false
       const label = await field.evaluate(labelFor);
       const name = await field.getAttribute("name") || await field.getAttribute("id") || "";
       if ((!label && !name) || (portal && !name)) continue;
-      const value = applicationValue(label,name,profile,job,Boolean(portal) || autoSubmit);
+      const value = applicationValue(label,name,profile,job);
       if (await field.getAttribute("role") === "combobox") {
         if (!portal || !value || !/^(?:country|country of residence|current country of residence|what is your current country of residence\??|please choose the country in which you are located\.?)\s*\*?$/i.test(label.trim())) continue;
         await field.fill(String(value),{timeout:2000}).catch(()=>{});
@@ -149,14 +149,35 @@ export async function autofillJobInBrowser(job, { approvedCv, autoSubmit = false
     result.filled = result.filledFields.length;
 
     let cvInput;
-    if (autoSubmit) {
+    const expectedDigest = approvedCv ? createHash("sha256").update(approvedCv.buffer).digest("hex") : "";
+    if (approvedCv && !portal) {
+      const uploadGate = await inspectPage(page);
+      if (uploadGate.challenge || uploadGate.login) return pause("Complete sign-in or verification in Chrome, then continue manually.");
       const cvInputs = [];
       for (const input of await form.locator('input[type="file"]:enabled').all()) {
         if (/(?:^|[^\p{L}])(?:cv|resume|résumé)(?:$|[^\p{L}])/iu.test(await input.evaluate(labelFor))) cvInputs.push(input);
       }
-      if (cvInputs.length === 1 && await cvInputs[0].getAttribute("name")) {
-        cvInput = cvInputs[0];
-        result.uploaded = await cvInput.setInputFiles(approvedCv, { timeout: 2500 }).then(() => true).catch(() => false);
+      if (cvInputs.length === 1) {
+        const input = cvInputs[0];
+        const uploadTarget = await input.evaluate(el => {
+          const form = el.form;
+          const accepted = el.accept.toLowerCase().split(",").map(type => type.trim()).filter(Boolean);
+          const acceptsPdf = !accepted.length || accepted.some(type => [".pdf", "application/pdf", "application/*", "*/*"].includes(type));
+          if (!el.name || el.files.length || !acceptsPdf || !form || form.method !== "post"
+            || form.enctype !== "multipart/form-data" || (form.target && form.target !== "_self")) return "";
+          return form.action;
+        });
+        if (webUrl(uploadTarget, { httpsOnly: true })?.origin === url.origin) {
+          if (beforeAttach && !beforeAttach()) return pause("The CV approval changed. Review the queue before attaching a PDF.");
+          cvInput = input;
+          result.uploaded = await cvInput.setInputFiles(approvedCv, { timeout: 2500 }).then(async () => {
+            return cvInput.evaluate(async (el, expected) => {
+              if (el.files.length !== 1 || el.files[0].name !== expected.name) return false;
+              const hash = await crypto.subtle.digest("SHA-256", await el.files[0].arrayBuffer());
+              return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("") === expected.digest;
+            }, { name: approvedCv.name, digest: expectedDigest });
+          }).catch(() => false);
+        }
       }
     }
 
@@ -189,7 +210,10 @@ export async function autofillJobInBrowser(job, { approvedCv, autoSubmit = false
         || el.getAttribute("aria-label") || el.name || "Unlabelled required field");
     },[...filledNames]);
     result.requiredFields = [...new Set(controls)];
-    if (!autoSubmit) return pause("Review and submit in Chrome.");
+    if (!autoSubmit) {
+      if (approvedCv && !result.uploaded) return pause("The approved CV could not be attached automatically. Check the upload field and finish in Chrome.");
+      return pause("Review and submit in Chrome.");
+    }
     if (result.requiredFields.length) return pause("Complete the listed fields and submit in Chrome.");
     if (!result.uploaded) return pause("The approved CV needs a clear upload field. Attach it and finish in Chrome.");
     if (!(await form.locator('input[type="email"], input[autocomplete="email"], input[name="email" i]').count()) || result.filled < 2) {
@@ -223,7 +247,7 @@ export async function autofillJobInBrowser(job, { approvedCv, autoSubmit = false
       const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
       return { name: file.name, sha256: Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("") };
     }).catch(() => null);
-    if (sentCv?.name !== approvedCv.name || sentCv.sha256 !== createHash("sha256").update(approvedCv.buffer).digest("hex")) {
+    if (sentCv?.name !== approvedCv.name || sentCv.sha256 !== expectedDigest) {
       return pause("The form attachment could not be verified. Check the CV and submit manually in Chrome.");
     }
     if (!beforeSubmit?.()) return pause("The CV approval changed or a prior attempt is on record. Review the queue before continuing.");

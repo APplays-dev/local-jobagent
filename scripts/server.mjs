@@ -339,7 +339,7 @@ function renderApplied() {
 }
 function queueCvActions(job) {
   const name = job.tailoredPdfFile;
-  if (!name) return canAutoApply(job) ? '<span class="meta">Generate and approve a CV for Auto-Apply</span>' : '';
+  if (!name) return !job.manualBoard && !job.hostedPortal ? '<span class="meta">Generate and approve a CV to attach it</span>' : '';
   const view = '<a class="btn" href="/api/cv/' + encodeURIComponent(name) + '" target="_blank" rel="noopener noreferrer">Open CV PDF &#8599;</a> ';
   if (!job.tailoredPdfSha256) return view + '<span class="meta">Generate a new PDF to approve it</span>';
   if (job.tailoredCvApproval?.fileName === name) {
@@ -988,7 +988,7 @@ document.addEventListener('click', async e => {
     const job = state.jobs.find(j => j.id === ca.dataset.cvApproval);
     if (!job) return;
     const revoke = ca.dataset.revoke === 'yes';
-    if (!revoke && !confirm(['Have you reviewed this PDF and approved it for Auto-Apply?', job.tailoredPdfFile].join(String.fromCharCode(10)))) return;
+    if (!revoke && !confirm(['Have you reviewed this PDF and approved it for this application?', job.tailoredPdfFile].join(String.fromCharCode(10)))) return;
     ca.disabled = true;
     try {
       const result = await post('/api/tailor-pdf/approve', { id: job.id, fileName: job.tailoredPdfFile, revoke });
@@ -1002,14 +1002,21 @@ document.addEventListener('click', async e => {
     const auto = Boolean(fl.dataset.auto);
     const job = state.jobs.find(j => j.id === (fl.dataset.auto || fl.dataset.fill));
     if (!job) return;
-    const approvedFile = auto ? job.tailoredCvApproval?.fileName : undefined;
-    const details = auto ? ['Submit automatically if all required answers are verified?', job.title + ' at ' + job.company, safeLink(job.applyUrl), 'Approved CV: ' + approvedFile].join(String.fromCharCode(10)) : 'Open this application and fill known profile fields? Review the answers and CV in Chrome.';
+    const approvedFile = job.hostedPortal ? undefined : job.tailoredCvApproval?.fileName;
+    const details = [
+      auto ? 'Submit automatically if all required answers are verified?' : 'Prepare this application for you to review and submit in the browser?',
+      job.title + ' at ' + job.company,
+      safeLink(job.applyUrl),
+      approvedFile ? 'Approved CV: ' + approvedFile : 'CV upload: manual'
+    ].join(String.fromCharCode(10));
     if (!confirm(details)) return;
     fl.disabled = true;
     try {
       const result = await post('/api/autofill', { id: job.id, autoSubmit: auto, confirmed: auto, approvedFile });
       if (!result.ok) { alert(result.error || 'Could not open the form.'); return; }
-      alert([result.blockedReason || 'Review in Chrome.', 'Filled: ' + (result.filledFields.join(', ') || 'None'), 'Required fields to check: ' + (result.requiredFields.join(', ') || 'None detected')].join(String.fromCharCode(10)));
+      alert([result.blockedReason || 'Review in Chrome.', 'Filled: ' + (result.filledFields.join(', ') || 'None'),
+        'CV attached: ' + (result.uploaded ? approvedFile : 'None'),
+        'Required fields to check: ' + (result.requiredFields.join(', ') || 'None detected')].join(String.fromCharCode(10)));
       await load();
     } finally { fl.disabled = false; }
     return;
@@ -1506,18 +1513,24 @@ async function handleRequest(req, res) {
       const priorAttempt = item => (item.id === job.id || item.applyUrl === job.applyUrl)
         && (item.browserApplyAttempt || item.appliedAt || APPLIED_STATUSES.includes(item.status));
       if (autoSubmit && jobs.some(priorAttempt)) return send(409,{ok:false,error:"A previous application or submission attempt is already recorded."});
-      const hasApproval = entry => entry?.status === "Ready to Apply" && b.approvedFile === entry.tailoredPdfFile
+      const hasApproval = entry => typeof b.approvedFile === "string" && entry?.status === "Ready to Apply" && b.approvedFile === entry.tailoredPdfFile
         && entry.tailoredCvApproval?.fileName === b.approvedFile && entry.tailoredCvApproval?.sha256 === entry.tailoredPdfSha256;
-      const approvedCv = autoSubmit && hasApproval(job) ? readGeneratedCv(job, b.approvedFile) : null;
-      if (autoSubmit && !approvedCv) return send(409, { ok: false, error: "Generate and approve the current tailored CV for this job before using Auto-Apply." });
-      const result = await autofillJobInBrowser(job, { autoSubmit, approvedCv, beforeSubmit() {
-        const current = loadTracker();
-        const entry = current.find(item => item.id === job.id && item.applyUrl === job.applyUrl);
-        if (!hasApproval(entry) || entry.tailoredPdfSha256 !== job.tailoredPdfSha256 || current.some(priorAttempt)) return false;
-        entry.browserApplyAttempt = new Date().toISOString();
-        saveTracker(current);
-        return true;
-      } });
+      const approvedCv = hasApproval(job) ? readGeneratedCv(job, b.approvedFile) : null;
+      if ((autoSubmit || b.approvedFile !== undefined) && !approvedCv) {
+        return send(409, { ok: false, error: "The approved CV is unavailable or has changed. Review and approve the current PDF in the queue." });
+      }
+      const currentApproval = entry => hasApproval(entry) && entry.applyUrl === job.applyUrl && entry.tailoredPdfSha256 === job.tailoredPdfSha256;
+      const result = await autofillJobInBrowser(job, { autoSubmit, approvedCv,
+        beforeAttach: () => currentApproval(loadTracker().find(item => item.id === job.id)),
+        beforeSubmit() {
+          const current = loadTracker();
+          const entry = current.find(item => item.id === job.id);
+          if (!currentApproval(entry) || current.some(priorAttempt)) return false;
+          entry.browserApplyAttempt = new Date().toISOString();
+          saveTracker(current);
+          return true;
+        },
+      });
       if (result.submitted) {
         const current = loadTracker();
         const entry = current.find(item => item.id === job.id);
