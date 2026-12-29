@@ -11,6 +11,28 @@
     "type": "git",
     "url": "https://github.com/sdhbyf2/local-jobagent.git"
   },
+  "main": "scripts/server.mjs",
+  "bin": {
+    "local-jobagent": "./scripts/cli.mjs"
+  },
+  "files": [
+    "scripts/",
+    "config/profile.example.json",
+    "config/portfolio.template.json",
+    "config/ats-boards.example.json",
+    "extension/",
+    ".env.example",
+    "README.md",
+    "LICENSE",
+    "TERMS_AND_DISCLAIMER.md",
+    "PRIVACY.md",
+    "SECURITY.md",
+    "JOB_BOARD_SUPPORT.md",
+    "PORTFOLIO_BUILD_GUIDE.md",
+    "MOBILE_AND_FREE_AI_GUIDE.md",
+    "CALENDAR_SYNC_GUIDE.md",
+    "AGENT_SETUP_GUIDE.md"
+  ],
   "scripts": {
     "start": "node scripts/server.mjs",
     "serve": "node scripts/server.mjs",
@@ -24,6 +46,7 @@
     "tailor": "node scripts/tailor.mjs",
     "email-apply": "node scripts/email-apply.mjs",
     "check:release": "node scripts/check-release.mjs",
+    "build:release": "node scripts/build-release.mjs",
     "test:smoke": "node tests/release-smoke.mjs"
   },
   "dependencies": {

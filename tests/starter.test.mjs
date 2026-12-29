@@ -9,6 +9,8 @@ import { webUrl, publicAddresses } from "../scripts/web-safety.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { applicationValue } from "../scripts/playwright-apply.mjs";
 import { classifyEmailOutcome, detectActionNeeded } from "../scripts/gmail-sync.mjs";
 import { buildMimeEmail } from "../scripts/email-apply.mjs";
 import { daysSince, pickAnswerForQuestion, buildCalendarEventsIcs, classifyHiringSource } from "../scripts/copilot-helpers.mjs";
@@ -733,4 +735,29 @@ test("detectActionNeeded flags assessments, scheduling, and reply requests while
   assert.equal(detectActionNeeded("Well done, you have completed FirstMind", "Thanks for completing the FirstMind assessment.", "insights@firstmind.com"), null);
   assert.equal(detectActionNeeded("Thank you for applying", "Please let us know if you require any reasonable adjustments during the process.", "hr@example.org"), null);
   assert.equal(classifyEmailOutcome("Don't miss AI conversations", "Join the group discussion", "LinkedIn <groups-noreply@linkedin.com>").kind, "ignore");
+});
+
+test("portfolio URL autofills across common labels, renders in tailored CV, and CLI launcher responds cleanly", () => {
+  const prof = {
+    fullName: "Alex Rivera",
+    firstName: "Alex",
+    lastName: "Rivera",
+    email: "alex@domain.example",
+    links: { linkedin: "https://www.linkedin.com/in/alex-rivera/", portfolio: "https://alexrivera.example" },
+    experience: [],
+    preferences: {},
+    answers: {},
+  };
+  for (const label of ["Portfolio", "Portfolio URL", "Personal website", "Website URL", "Portfolio / Website"]) {
+    assert.equal(applicationValue(label, "q_99", prof, {}), "https://alexrivera.example/", `Failed for label: ${label}`);
+  }
+  const cvHtml = buildTailoredCvHtml({ title: "Operations Lead", company: "Acme" }, prof);
+  assert.match(cvHtml, /href="https:\/\/alexrivera\.example\/"/);
+  assert.match(cvHtml, /alexrivera\.example/);
+
+  const ver = execFileSync(process.execPath, ["scripts/cli.mjs", "--version"], { encoding: "utf8" }).trim();
+  assert.match(ver, /^local-jobagent v\d+\.\d+\.\d+$/);
+  const help = execFileSync(process.execPath, ["scripts/cli.mjs", "--help"], { encoding: "utf8" });
+  assert.match(help, /--port <number>/);
+  assert.match(help, /--doctor/);
 });

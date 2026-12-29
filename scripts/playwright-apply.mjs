@@ -43,7 +43,7 @@ async function inspectPage(page) {
   }));
 }
 
-function applicationValue(label, field, profile, job) {
+export function applicationValue(label, field, profile, job) {
   const key = String(field).toLowerCase().replace(/[^a-z0-9]+/g,"");
   const normalize = value => value.toLowerCase().trim().replace(/\s*\*$/,"").replace(/\s+/g," ");
   const text = normalize(label);
@@ -57,7 +57,7 @@ function applicationValue(label, field, profile, job) {
   if (["linkedin","linkedinurl","linkedinprofile"].includes(key) || /^linkedin(?: profile| url| profile url)?$/.test(text)) return webUrl(profile.links?.linkedin)?.href;
   if (/^(?:country|country of residence|current country of residence|what is your current country of residence\??|please choose the country in which you are located\.?)$/.test(text)) return profile.country;
   if (["github","githuburl","githubprofile"].includes(key) || /^github(?: profile| url)?$/.test(text)) return webUrl(profile.links?.github)?.href;
-  if (["portfolio","portfoliourl","website"].includes(key)) return webUrl(profile.links?.portfolio)?.href;
+  if (["portfolio","portfoliourl","website","personalwebsite"].includes(key) || /^(?:portfolio|personal\s+website|website|portfolio\s*(?:\/|or)\s*website)(?:\s+(?:url|link))?$/.test(text)) return webUrl(profile.links?.portfolio)?.href;
   const exact = Object.entries(profile.answers?.screening || {}).find(([question]) => normalize(question) === text)?.[1];
   if (typeof exact === "string" && exact.trim()) return exact;
   if (!/^(?:current ctc|expected ctc|notice period|what is your notice period\?)$/.test(text)) return "";

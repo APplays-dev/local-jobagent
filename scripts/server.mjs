@@ -146,6 +146,10 @@ function renderAppHtml(nonce) {
   .bar-fill { height:100%; background:var(--accent); border-radius:999px; }
   .bar-fill.ok { background:#22c55e; }
   .ins-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-top:14px; }
+  .star-banner { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:rgba(201,181,141,.08); border:1px solid rgba(201,181,141,.35); border-radius:10px; padding:8px 14px; margin-bottom:12px; font-size:12px; color:var(--text); }
+  .star-banner a { color:var(--accent); font-weight:700; text-decoration:none; }
+  .star-banner a:hover { text-decoration:underline; }
+  .star-banner .star-actions { display:inline-flex; align-items:center; gap:8px; }
   .code-pre { background:#0b0f0e; border:1px solid var(--border); border-radius:8px; padding:10px 12px; font-size:11.5px; overflow-x:auto; white-space:pre-wrap; word-break:break-word; max-width:100%; margin:8px 0; color:#d7e2dc; }
   @media (max-width:860px) { .ins-grid { grid-template-columns:1fr; } .bar-row { grid-template-columns:110px 1fr 90px; font-size:11.5px; } }
   @media (max-width:1100px) { .kpis { grid-template-columns:repeat(3,minmax(0,1fr)); } }
@@ -182,6 +186,13 @@ function renderAppHtml(nonce) {
   <button class="nav-btn" data-tab="settings">Settings</button>
 </nav>
 <div class="container">
+  <div id="star-banner" class="star-banner hide" role="status" aria-live="polite">
+    <span>Enjoying <strong>Local JobAgent</strong>? Everything runs locally at $0 &mdash; a GitHub star helps others find it.</span>
+    <span class="star-actions">
+      <a class="btn primary" href="https://github.com/sdhbyf2/local-jobagent" target="_blank" rel="noopener noreferrer">&#9733; Star on GitHub</a>
+      <button type="button" class="btn" id="star-dismiss">Dismiss</button>
+    </span>
+  </div>
   <section id="tab-applied" class="panel"></section>
   <section id="tab-queue" class="panel hide"></section>
   <section id="tab-insights" class="panel hide"></section>
@@ -482,7 +493,7 @@ function renderProfile() {
       '<div class="field"><label>Postal / ZIP Code</label><input name="postcode" value="' + esc(p.postcode||'') + '"/></div>' +
       '<div class="field"><label>Country</label><input name="country" value="' + esc(p.country||'') + '"/></div>' +
       '<div class="field"><label>LinkedIn URL</label><input name="linkedin" value="' + esc(links.linkedin||'') + '"/></div>' +
-      '<div class="field"><label>Portfolio URL</label><input name="portfolio" value="' + esc(links.portfolio||'') + '"/></div>' +
+      '<div class="field"><label>Portfolio URL</label><input name="portfolio" placeholder="https://your-portfolio.example" value="' + esc(links.portfolio||'') + '"/></div>' +
       '<div class="field"><label>GitHub / Other URL</label><input name="github" value="' + esc(links.github||'') + '"/></div>' +
       '<div class="field"><label>Master CV File Path</label><input name="cvMasterFile" placeholder="cv/Your_Name_CV.pdf" value="' + esc(cv.masterFile||'') + '"/></div>' +
       '<div class="field"><label>Upload Filename</label><input name="cvUploadFilename" placeholder="Your_Name_CV.pdf" value="' + esc(cv.uploadFilename||'') + '"/></div>' +
@@ -945,6 +956,20 @@ function renderSettings() {
     else alert(r.error || 'Could not save AI routing.');
   };
 }
+function initStarBanner() {
+  const banner = document.getElementById('star-banner');
+  const dismiss = document.getElementById('star-dismiss');
+  if (!banner) return;
+  const key = 'jobagent_star_dismissed_v1';
+  let dismissed = false;
+  try { dismissed = localStorage.getItem(key) === '1'; } catch {}
+  if (!dismissed) banner.classList.remove('hide');
+  if (dismiss) dismiss.onclick = () => {
+    try { localStorage.setItem(key, '1'); } catch {}
+    banner.classList.add('hide');
+  };
+}
+initStarBanner();
 function render() {
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
   ['applied','queue','insights','add','profile','settings'].forEach(t => document.getElementById('tab-' + t).classList.toggle('hide', state.tab !== t));
