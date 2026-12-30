@@ -1,7 +1,7 @@
 {
   "name": "local-jobagent",
   "private": true,
-  "version": "1.4.11",
+  "version": "1.4.12",
   "type": "module",
   "description": "Local-first job search tracker, review-first browser prefill, CV drafting, email and calendar tools.",
   "author": "sdhbyf2 (https://github.com/sdhbyf2)",
@@ -43,6 +43,7 @@
     "extension/",
     ".env.example",
     "README.md",
+    "CHANGELOG.md",
     "CONTRIBUTING.md",
     "CODE_OF_CONDUCT.md",
     "LICENSE",
